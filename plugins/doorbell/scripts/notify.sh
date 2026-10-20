@@ -28,6 +28,9 @@ ECHO_SECONDS=10    # ...and, if still unanswered, a Notification about six secon
                    # (5 to 7 s measured in the VS Code extension 2.1.292)
 FOCUS_PAUSE=1      # seconds a clicked banner waits for the window switch before it asks
                    # that window for the chat
+NAME_WINDOW=8      # MiB at the end of a transcript searched for the chat's name. Claude Code
+                   # writes the name again every so often; the copies were at most 6 MB
+                   # apart in the transcripts measured (VS Code extension 2.1.304)
 
 mkdir -p "$STATE_DIR" 2>/dev/null || exit 0
 # Nothing may reach Claude Code. Unexpected shell errors go to the log, or nowhere when the
@@ -309,7 +312,33 @@ window_target() {
   fi
 }
 
-title="Claude · $project"
+# The chat's name as VS Code lists it: the one the user gave the chat, or else the one Claude
+# Code made up. The hook input does not carry it, but the transcript does, again and again,
+# so its end is enough. dd jumps there at once; tail -c takes half a second to get through
+# a 100 MB transcript. grep passes on only the lines that start as title lines, so messages
+# of megabytes never reach jq, and jq takes a line only by its own type.
+chat_name() {
+  local file size skip
+  file=$(field .transcript_path)
+  # Anything but a readable file has no name to give, and a pipe would keep dd waiting.
+  if [ ! -f "$file" ] || [ ! -r "$file" ]; then return 0; fi
+  size=$(/usr/bin/stat -f %z "$file" 2>/dev/null) || return 0
+  skip=$(( size / 1048576 - NAME_WINDOW )); [ "$skip" -gt 0 ] || skip=0
+  dd if="$file" bs=1048576 skip="$skip" 2>/dev/null \
+    | grep -a -e '^{"type":"custom-title",' -e '^{"type":"ai-title",' \
+    | jq -R -r -s '[split("\n")[] | fromjson? | objects] as $lines
+        | ([$lines[] | select(.type == "custom-title") | .customTitle | strings | select(. != "")] | last)
+          // ([$lines[] | select(.type == "ai-title") | .aiTitle | strings | select(. != "")] | last)
+          // empty' 2>/dev/null \
+    | tr -d '[:cntrl:]' | cut -c1-60
+}
+
+name=$(chat_name)
+if [ -n "$name" ]; then
+  title="$project · $name"; named=yes
+else
+  title="Claude · $project"; named=no
+fi
 body=$(printf '%s' "$body" | tr '\n\t' '  ' \
        | sed -E 's/[*`#]+//g; s/ +/ /g; s/^[^[:alnum:]]+//' | cut -c1-140)
 [ -n "$body" ] || body="$T_OPEN"
@@ -340,7 +369,7 @@ fi
 if [ -n "${DOORBELL_DRY_RUN:-}" ]; then
   printf '%s\n' "title=$title" "subtitle=$subtitle" "body=$body" "sound=$sound" \
     "click_kind=$click_kind" "click=$click" >"$DATA_DIR/dry-run.txt"
-  log "dry run: $kind$turn_note$sound_note"; exit 0
+  log "dry run: $kind$turn_note, name: $named$sound_note"; exit 0
 fi
 
 # afplay bypasses Focus modes, which would silence a sound attached to the banner itself.
@@ -368,7 +397,7 @@ if [ "$via" = "none" ]; then
 fi
 
 quiet=""; [ -n "$sound" ] || quiet=" (no sound)"
-log "alerted: $kind$quiet$turn_note, banner via $via$notifier_note, click: $click_kind$sound_note"
+log "alerted: $kind$quiet$turn_note, banner via $via$notifier_note, click: $click_kind, name: $named$sound_note"
 
 if is_on "$SPEAK" && [ -n "$spoken" ]; then
   wait   # let the sound finish before speaking over it

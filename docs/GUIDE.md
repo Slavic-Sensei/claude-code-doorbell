@@ -50,8 +50,8 @@ On an Intel Mac, Homebrew has no prebuilt package and builds terminal-notifier f
 source, which needs Xcode.
 
 You can skip this step. Doorbell then shows a plain banner through AppleScript: you still
-hear the sound and see which project is calling, but a click on the banner does not take
-you to the chat.
+hear the sound and see which project and which chat is calling, but a click on the banner
+does not take you to the chat.
 
 ## Install the plugin
 
@@ -119,13 +119,14 @@ Doorbell check
   ok    VS Code window list found (a click on a banner can pick the right window)
 
 Sending a test alert with the default sound and English text (your options apply to real alerts)...
-  ok    alerted: done, banner via terminal-notifier, click: window
+  ok    alerted: done, banner via terminal-notifier, click: window, name: no
 
 Log: /Users/you/.claude/plugins/data/doorbell-slavic-sensei/doorbell.log
 ```
 
-You should hear the Glass sound and see a banner titled with the name of your project. The
-test banner belongs to no chat, so a click on it only brings the window forward.
+You should hear the Glass sound and see a banner titled **Claude · your-project**. The test
+banner belongs to no chat, so its title names none (`name: no`) and a click on it only
+brings the window forward.
 
 **The first time, expect a warning.** macOS has never been asked whether terminal-notifier
 may show notifications, so the check says:
@@ -139,7 +140,7 @@ A macOS dialog appears. Choose **Allow**, then run `/doorbell:doctor` once more.
 do, the test alert is sent through AppleScript, and the check adds a warning about that as
 well.
 
-**Two settings worth changing,** both in System Settings → Notifications →
+**Three settings worth changing,** all in System Settings → Notifications →
 terminal-notifier. The entry appears there after the first test alert.
 
 - **Alert style: Persistent** (called Alerts on older versions of macOS). A banner then
@@ -147,6 +148,8 @@ terminal-notifier. The entry appears there after the first test alert.
   after a few seconds, and you would have to find it in Notification Center.
 - **Show previews: When Unlocked**, if you do not want the start of Claude's replies to
   appear on a locked screen.
+- **Notification grouping: By Application**, if you run several chats at once. macOS then
+  keeps all of Doorbell's banners in one stack instead of one card per chat.
 
 If you use a Focus mode and want to see banners while it is on, add terminal-notifier to
 the apps that Focus allows. The sound plays in any case.
@@ -156,9 +159,11 @@ the apps that Focus allows. The sound plays in any case.
 1. Ask Claude for something that takes 10 seconds or longer. For example: *Read the README
    and the main source files and summarize this project in five points.*
 2. Switch to another window or another app.
-3. When Claude finishes, you hear **Glass** and a banner appears:
-   **Claude · your-project**, *Finished — waiting for you*, and the first words of the
-   reply.
+3. When Claude finishes, you hear **Glass** and a banner appears. Its title names the
+   project and the chat, for example **your-project · Project summary**, followed by
+   *Finished — waiting for you* and the first words of the reply. Claude Code names a new
+   chat soon after your first prompt; until it has, the title reads
+   **Claude · your-project**.
 4. Click the banner. The VS Code window of that project comes forward and the chat opens.
    The first time, VS Code may ask whether the extension is allowed to open such links.
    Choose **Open**.
@@ -287,7 +292,7 @@ a folder or workspace that was in the list when the alert was sent. A workspace 
 merely sits in a folder is never opened. If you have closed the window since, a click on
 an old banner opens it again.
 
-Each alert in the log ends with what a click will do:
+Each alert in the log says what a click will do:
 
 | `click:` | Meaning |
 | --- | --- |
@@ -305,20 +310,20 @@ Each alert, and each decision not to alert, is one line in this file:
 ```
 
 ```text
-2026-10-08 12:06:31  e4f288e1 PreToolUse        AskUserQuestion      web                      claude-vscode alerted: attention, banner via terminal-notifier, click: chat
+2026-10-08 12:06:31  e4f288e1 PreToolUse        AskUserQuestion      web                      claude-vscode alerted: attention, banner via terminal-notifier, click: chat, name: yes
 2026-10-08 12:06:31  e4f288e1 PermissionRequest AskUserQuestion      web                      claude-vscode ignored: covered by PreToolUse
 2026-10-08 12:06:37  e4f288e1 Notification      permission_prompt    web                      claude-vscode skipped: duplicate
-2026-10-08 12:07:04  e4f288e1 Stop              -                    web                      claude-vscode alerted: done, turn took 41s (limit 10s), banner via terminal-notifier, click: chat
+2026-10-08 12:07:04  e4f288e1 Stop              -                    web                      claude-vscode alerted: done, turn took 41s (limit 10s), banner via terminal-notifier, click: chat, name: yes
 ```
 
 From left to right: the time, the first characters of the session id, the event, the tool
 or the kind of notification or error, the project, where Claude Code runs, and what
-Doorbell did. The log holds no message text and no commands. A prompt you send writes no
-line. Once the log grows past 2,000 lines it trims itself to the last 1,000.
+Doorbell did. The log holds no message text, no commands and no chat names. A prompt you
+send writes no line. Once the log grows past 2,000 lines it trims itself to the last 1,000.
 
 | Outcome | Meaning |
 | --- | --- |
-| `alerted: …` | A sound was played and a banner was sent. `banner via` says how: `terminal-notifier`, `osascript`, or `none` when no banner could be shown. For a finished turn that Doorbell could time, `turn took Ns (limit Ms)` gives the turn's length and the `min_done_seconds` this chat uses. |
+| `alerted: …` | A sound was played and a banner was sent. `banner via` says how: `terminal-notifier`, `osascript`, or `none` when no banner could be shown. For a finished turn that Doorbell could time, `turn took Ns (limit Ms)` gives the turn's length and the `min_done_seconds` this chat uses. `name: yes` means the banner's title names the chat; `name: no`, that the chat had no name yet or its transcript could not be read. |
 | `alerted: paused (no sound)` | The turn ended with background work still running: a banner, no ring. |
 | `skipped: turn took Ns (limit Ms)` | The turn took N seconds, less than the `min_done_seconds` of M that this chat uses. |
 | `skipped: duplicate` | Another event of the same prompt had already rung. |
@@ -337,6 +342,8 @@ Doorbell heard about the event at all, and what it decided.
 | The log says `alerted`, but there is no sound | The sound follows the system volume. Check that the Mac is not muted. |
 | Sound, but no banner | A Focus mode hides banners, or notifications for terminal-notifier are off or set to the alert style None. Both are in System Settings → Notifications. |
 | The banner disappears after a few seconds | Set its alert style to Persistent. |
+| Banners of several chats pile up | Set Notification grouping to By Application in System Settings → Notifications → terminal-notifier. macOS then keeps them in one stack. |
+| The title says **Claude · project**, not the chat's name, and the log says `name: no` | The chat has no name yet. Claude Code names a new chat soon after your first prompt, or you name it yourself with `/rename`. |
 | The log says `banner via osascript` | Doorbell fell back to a plain banner, because terminal-notifier is missing or macOS does not let it notify. Run `/doorbell:doctor`; it names the cause. Banners sent this way come from Script Editor, which needs its own permission in System Settings → Notifications. |
 | The log says `banner via none` | Neither terminal-notifier nor AppleScript could show a banner. Run `/doorbell:doctor`. |
 | A click brings VS Code forward, but not the right window (`click: app`) | The project is not open as a folder, or as the first folder of a workspace, in any VS Code window. |
@@ -383,6 +390,10 @@ The rules it follows:
   clock.
 - **The sound is separate from the banner.** It is played directly, so a Focus mode that
   hides the banner does not silence it.
+- **The chat's name comes from its transcript.** The event does not carry it, but Claude
+  Code writes the name into the chat's transcript again and again, so Doorbell reads only
+  the end, about the last 8 MB. Like the extension's list of chats, it takes the name you
+  gave the chat or, if you gave none, the one Claude Code generated.
 - **Nothing is guessed.** A click asks VS Code only for what its own list of windows
   contains.
 
@@ -434,8 +445,9 @@ make the turn paused: you get a banner then, and the ring when all of it is done
 
 **I have two chats in one window. Which one rang?**
 
-The banner's text tells you what it is about, and a click opens exactly that chat. Each
-chat has its own banner, and a new prompt in a chat removes that chat's old banner.
+The banner's title names the chat, its text tells you what it is about, and a click opens
+exactly that chat. Each chat has its own banner, and a new prompt in a chat removes that
+chat's old banner.
 
 **Why 10 seconds?**
 
@@ -450,8 +462,9 @@ that finishes. Raise the option, or turn on `mute`, if that is too much.
 
 **Does Doorbell read my code or send anything anywhere?**
 
-No. It reads the event that Claude Code hands it, plays a sound and shows a banner. It
-makes no network requests. See [Privacy and security](../README.md#privacy-and-security).
+No. It reads the event that Claude Code hands it and, for the chat's name, the end of the
+chat's transcript. It plays a sound and shows a banner, and makes no network requests. See
+[Privacy and security](../README.md#privacy-and-security).
 
 **Can it ring on my phone?**
 

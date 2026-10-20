@@ -14,8 +14,10 @@ Doorbell is two shell scripts.
 **`notify.sh`** is the one Claude Code runs as a hook. It:
 
 - reads the event that Claude Code hands it, the list of open windows that VS Code keeps
-  in `~/Library/Application Support/Code/User/globalStorage/storage.json`, and the
-  `.code-workspace` files in the project folder and its parent folder;
+  in `~/Library/Application Support/Code/User/globalStorage/storage.json`, the
+  `.code-workspace` files in the project folder and its parent folder, and about the last
+  8 MB of the chat's transcript, the file that the event names, from which it takes only
+  the chat's name;
 - plays a system sound with `afplay`, shows a banner with terminal-notifier (or with
   `osascript` when terminal-notifier is missing or refused) and, with the `speak` option
   on, speaks with `say`. A click on the banner runs `/usr/bin/open` on a VS Code folder or
@@ -37,8 +39,8 @@ to AppleScript.
 ## Untrusted input
 
 Part of what the scripts read comes from the project you have open: its directory name,
-the names and contents of `.code-workspace` files, and text written by the model or by an
-MCP server. The scripts treat all of it as data:
+the names and contents of `.code-workspace` files, the chat's name, and text written by the
+model or by an MCP server. The scripts treat all of it as data:
 
 - **The click command** of a banner is built only from a quoted path and from the session
   id, which is used only when it has the shape of a session id. A directory or file name
@@ -46,8 +48,11 @@ MCP server. The scripts treat all of it as data:
 - **A click asks VS Code only for what it already had open** when the alert was sent. A
   workspace file that sits in a repository is never opened just because it is there.
 - **The log** holds the names of events, tools, MCP servers and projects, with control
-  characters removed. It holds no message text and no commands.
+  characters removed. It holds no message text, no commands and no chat names.
 - **A banner** never shows the shell command of a permission prompt, only the tool name and
   its description or file name.
+- **The chat's name** goes only into the banner's title, with control characters removed
+  and cut to 60 characters. Only a line that starts as a title line counts, so a name
+  quoted in a message cannot pass for the chat's.
 
 The tests in [tests/run.sh](tests/run.sh) cover each of these points.

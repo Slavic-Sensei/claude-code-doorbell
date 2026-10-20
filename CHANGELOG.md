@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 — 2026-10-20
+
+### Added
+
+- The banner's title names the chat as well as the project, for example
+  **web · Fix the login**, so you can tell the chats of one project apart. The name is the
+  one you gave the chat or, if you gave none, the one Claude Code generated. A chat without
+  a name yet keeps the title **Claude · web**.
+- The log says whether a banner named its chat, `name: yes` or `name: no`. The name itself
+  is never logged.
+
 ## 0.1.1 — 2026-10-08
 
 ### Changed

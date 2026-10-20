@@ -41,8 +41,10 @@ Doorbell rings in four situations. A turn is one answer from Claude to one of yo
 | finishes a turn that took 10 seconds or longer | Glass | **Finished — waiting for you**, with the first words of the reply |
 | is stopped by an API error, such as a rate limit | Basso | **Stopped by an error**, with the error |
 
-Every banner is titled with the project, for example **Claude · web**, so you know which
-window is calling without opening it.
+Every banner is titled with the project and the chat, for example **web · Fix the login**,
+so you know which window and which chat is calling without opening either. The chat's name
+is the one you gave it or, if you gave none, the one Claude Code generated. A chat without a
+name yet shows **Claude · web**.
 
 - **A click takes you there.** The VS Code window of that project comes forward and shows
   that chat.
@@ -178,14 +180,18 @@ install: [notify.sh](plugins/doorbell/scripts/notify.sh), which Claude Code runs
 and [doctor.sh](plugins/doorbell/scripts/doctor.sh), the setup check.
 
 - **Nothing leaves your Mac.** There are no network requests.
-- **A banner shows up to 140 characters:** the start of Claude's reply, the question, the
-  error, or the message of an MCP server or of Claude Code itself. For a permission prompt
-  it shows the tool with its description or file name, never the command. Whether banners
-  appear on the lock screen is your macOS setting: System Settings → Notifications → Show
-  previews.
+- **A banner shows** the project and the chat's name in its title, and up to 140
+  characters below it: the start of Claude's reply, the question, the error, or the
+  message of an MCP server or of Claude Code itself. For a permission prompt it shows the
+  tool with its description or file name, never the command. Whether banners appear on the
+  lock screen is your macOS setting: System Settings → Notifications → Show previews.
+- **For the chat's name, Doorbell reads the end of the chat's transcript,** the file in
+  which Claude Code keeps the conversation, about its last 8 MB. It takes only the lines
+  that hold the name.
 - **The log records** the time, the first characters of the session id, the event, the
   tool or MCP server (or the kind of notification or error), the project name, where
-  Claude Code runs and what Doorbell did. It holds no message text and no commands.
+  Claude Code runs and what Doorbell did. It holds no message text, no commands and no chat
+  names.
 - **A click asks VS Code only for** a folder or workspace that was open in VS Code when
   the alert was sent, and for the chat that rang.
 
@@ -201,6 +207,8 @@ Start with `/doorbell:doctor`. It names what is wrong and how to fix it.
 | Nothing at all, not even a sound | The chat has not loaded the plugin: type `/reload-plugins`. Or `jq` is missing: check `jq --version`. |
 | Sound, but no banner | A Focus mode is on, or notifications are off for terminal-notifier. Check System Settings → Notifications. |
 | The banner disappears too fast | Its alert style is Temporary. Set it to Persistent in System Settings → Notifications → terminal-notifier. |
+| Banners of several chats pile up | In System Settings → Notifications → terminal-notifier, set Notification grouping to **By Application**. macOS then keeps them in one stack. |
+| The title shows **Claude · project**, not the chat's name | The chat has no name yet. Claude Code names a new chat soon after your first prompt, or you name it yourself with `/rename`. |
 | A click does nothing or only shows VS Code | terminal-notifier is missing, or Doorbell could not tell which window holds the project. Run `/doorbell:doctor`. |
 | No ring after a short answer | Turns shorter than `min_done_seconds` stay silent on purpose. Lower it, or set it to `0` to hear every turn. |
 | It rings while you are looking at the chat | Doorbell cannot tell where you are looking. It skips only turns shorter than `min_done_seconds`, so raise that number for fewer rings. Approvals, questions and errors always ring. |

@@ -143,6 +143,19 @@ permission() { printf '{"hook_event_name":"PermissionRequest","session_id":"%s",
 notice()     { printf '{"hook_event_name":"Notification","session_id":"%s","notification_type":"%s","message":"Claude needs your permission"}' "$SESSION" "$1"; }
 question()   { printf '{"hook_event_name":"PreToolUse","session_id":"%s","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"Which one?"}]}}' "$SESSION"; }
 
+# A transcript, one JSON object per line as Claude Code writes it, and the lines in it.
+transcript() { printf '%s\n' "$@" >"$DATA/transcript.jsonl"; }
+named()      { printf '{"type":"custom-title","customTitle":"%s","sessionId":"%s"}' "$1" "$SESSION"; }
+renamed()    { printf '{"type":"custom-title","sessionId":"%s","customTitle":"%s"}' "$SESSION" "$1"; }   # as VS Code writes a rename
+titled()     { printf '{"type":"ai-title","aiTitle":"%s","sessionId":"%s"}' "$1" "$SESSION"; }
+said()       { printf '{"type":"assistant","message":{"content":[{"type":"text","text":"%s"}]}}' "$1"; }
+# One line of exactly N bytes that holds no title, as a long tool result would.
+pad()        { printf '{"type":"user","text":"%s"}\n' "$(head -c $(( $1 - 26 )) /dev/zero | tr '\0' x)"; }
+# A transcript of exactly 12 MiB whose name line starts N KiB before its end. The size is a
+# whole number of MiB, so the part that is read is exactly the window.
+name_at()    { local line; line=$(named Overseer); { pad $(( 12582912 - $1 * 1024 )); printf '%s\n' "$line"; pad $(( $1 * 1024 - ${#line} - 1 )); } >"$DATA/transcript.jsonl"; }
+stop_in()    { printf '{"hook_event_name":"Stop","session_id":"%s","transcript_path":"%s","last_assistant_message":"Done."}' "$SESSION" "${1:-$DATA/transcript.jsonl}"; }
+
 # --- the hook must never disturb a session -------------------------------------------------
 
 echo "Output and exit code"
@@ -419,6 +432,77 @@ fire "$(prompt)"
 expect_eq "a long log is cut back on the next prompt" "$(wc -l <"$DATA/doorbell.log" | tr -d ' ')" "1000"
 expect_eq "  and state files left over from days ago are removed" "$(state_of "$DATA/state/old.start")" "absent"
 
+# --- which chat the banner names -----------------------------------------------------------
+
+echo "The chat's name"
+new_case
+transcript "$(said Hello)" "$(named Overseer)" "$(said Working)"
+fire "$(stop_in)"
+expect_eq  "a named chat: the title gives the project and the chat" "$(dry title)" "alpha · Overseer"
+expect_log "  the log says the chat was named" "dry run: done, name: yes"
+expect_not "  but not its name" "$(cat "$DATA/doorbell.log")" "Overseer"
+fire "$(printf '{"hook_event_name":"PermissionRequest","session_id":"%s","transcript_path":"%s","tool_name":"Bash","tool_input":{"description":"Run the tests"}}' "$SESSION" "$DATA/transcript.jsonl")"
+expect_eq  "  a prompt for approval names the chat as well" "$(dry title)" "alpha · Overseer"
+new_case
+transcript "$(titled 'Fix the login')"
+fire "$(stop_in)"
+expect_eq  "a chat with only the name Claude Code made up: that name" "$(dry title)" "alpha · Fix the login"
+expect_not "  which does not reach the log either: it sums up the conversation" "$(cat "$DATA/doorbell.log")" "login"
+new_case
+transcript "$(named Overseer)" "$(titled 'A newer made-up name')"
+fire "$(stop_in)"
+expect_eq "the name the user gave wins over a newer made-up one" "$(dry title)" "alpha · Overseer"
+new_case
+transcript "$(named Old)" "$(said Working)" "$(renamed New)"
+fire "$(stop_in)"
+expect_eq "after a rename in VS Code, the new name" "$(dry title)" "alpha · New"
+new_case
+transcript "$(named '')" "$(titled 'Made up')"
+fire "$(stop_in)"
+expect_eq "an empty name counts as none" "$(dry title)" "alpha · Made up"
+new_case
+transcript '{"type":"user","toolUseResult":{"type":"custom-title","customTitle":"FORGED"}}' "$(said Hello)"
+fire "$(stop_in)"
+expect_eq "a title inside a message is not taken for the chat's name" "$(dry title)" "Claude · alpha"
+
+new_case
+fire "$(stop)"
+expect_eq  "no transcript: the title names the project alone, as before" "$(dry title)" "Claude · alpha"
+expect_log "  and the log says the chat was not named" "dry run: done, name: no"
+new_case
+fire "$(stop_in "$DATA/missing.jsonl")"
+expect_eq "a transcript that is not there: the same" "$(dry title)" "Claude · alpha"
+new_case
+transcript "$(said Hello)"
+fire "$(stop_in)"
+expect_eq "a chat with no name yet: the same" "$(dry title)" "Claude · alpha"
+new_case
+transcript "$(named Overseer)"; chmod 000 "$DATA/transcript.jsonl"
+out=$(fire "$(stop_in)" 2>&1; echo "exit=$?")
+expect_eq "a transcript that cannot be read: silent, exit 0" "$out" "exit=0"
+expect_eq "  and the title names the project alone" "$(dry title)" "Claude · alpha"
+chmod 600 "$DATA/transcript.jsonl"
+
+new_case
+transcript "$(named 'Over\u0007seer\nFORGED')"
+fire "$(stop_in)"
+expect_eq "control characters and line breaks are taken out of the name" "$(dry title)" "alpha · OverseerFORGED"
+new_case
+transcript "$(named "$(printf 'ř%.0s' $(seq 1 80))")"
+fire "$(stop_in)"
+expect_eq "a long name is cut to 60 characters, not bytes" "$(dry title | LC_ALL=en_US.UTF-8 wc -m | tr -d ' ')" "69"
+
+# Each run's files stay behind for inspection; 12 MiB of padding need not.
+new_case; name_at 512
+fire "$(stop_in)"; : >"$DATA/transcript.jsonl"
+expect_eq "a transcript of 12 MiB: a name half a MiB from its end is found" "$(dry title)" "alpha · Overseer"
+new_case; name_at 7680
+fire "$(stop_in)"; : >"$DATA/transcript.jsonl"
+expect_eq "  and one 7.5 MiB from its end" "$(dry title)" "alpha · Overseer"
+new_case; name_at 8704
+fire "$(stop_in)"; : >"$DATA/transcript.jsonl"
+expect_eq "  but not one 8.5 MiB from its end: only the last 8 MiB are read" "$(dry title)" "Claude · alpha"
+
 # --- where a click on the banner leads -----------------------------------------------------
 
 echo "Click-through"
@@ -499,7 +583,7 @@ expect_eq "terminal session: plain banner" "$(dry click_kind)" "none"
 echo "Delivery"
 new_case
 deliver "$(stop)"
-expect_log "an alert is delivered" "alerted: done, banner via terminal-notifier, click: chat"
+expect_log "an alert is delivered" "alerted: done, banner via terminal-notifier, click: chat, name: no"
 expect_eq  "  the sound is played" "$(grep '^afplay' "$DATA/calls.tsv" | cut -f2)" "/System/Library/Sounds/Glass.aiff"
 expect_eq  "  the banner carries the title" "$(arg_after terminal-notifier -title)" "Claude · alpha"
 expect_eq  "  the subtitle" "$(arg_after terminal-notifier -subtitle)" "Finished — waiting for you"
@@ -536,6 +620,16 @@ expect_eq  "  with title, subtitle and text" "$(grep '^osascript' "$DATA/calls.t
 new_case
 deliver "$(stop)" STUB_NOTIFIER_EXIT=3 STUB_OSASCRIPT_EXIT=1
 expect_log "when neither can, the log says no banner was shown" "banner via none"
+
+new_case
+transcript "$(named Overseer)"
+deliver "$(stop_in)"
+expect_eq  "a named chat: the banner's title names it" "$(arg_after terminal-notifier -title)" "alpha · Overseer"
+expect_log "  and the log says so" "click: chat, name: yes"
+new_case
+transcript "$(named Overseer)"
+deliver "$(stop_in)" STUB_NOTIFIER_EXIT=3
+expect_eq  "  so does a banner through AppleScript" "$(grep '^osascript' "$DATA/calls.tsv" | awk -F'\t' '{print $(NF-2)}')" "alpha · Overseer"
 
 new_case; PROJECT="$P/my-proj"
 deliver "$(stop)" CLAUDE_PLUGIN_OPTION_SPEAK=true
