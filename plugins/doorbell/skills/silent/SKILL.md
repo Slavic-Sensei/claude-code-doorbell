@@ -1,6 +1,6 @@
 ---
 name: silent
-description: Turns Doorbell's silent mode on (/doorbell:silent) or off (/doorbell:silent off), or tells whether it is on (/doorbell:silent status). In silent mode only prompts that need the user ring.
+description: Turns Doorbell's silent mode on (/doorbell:silent) or off (/doorbell:silent off), or tells whether it is on (/doorbell:silent status). It sets the same switch as Silent mode in Doorbell's options. In silent mode only prompts that need the user ring.
 disable-model-invocation: true
 argument-hint: "[off | status]"
 allowed-tools: Bash(bash "${CLAUDE_PLUGIN_ROOT}/scripts/silent.sh" *)

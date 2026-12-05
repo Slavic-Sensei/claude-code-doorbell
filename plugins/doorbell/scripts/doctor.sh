@@ -95,10 +95,12 @@ LOG_FILE="$CLAUDE_PLUGIN_DATA/doorbell.log"
 
 # Silent mode keeps finished turns quiet, which can look like a fault. The test alert below
 # passes it, so that the check still shows whether alerts work at all.
-if [ -f "$CLAUDE_PLUGIN_DATA/silent" ]; then
-  since=$(/usr/bin/stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$CLAUDE_PLUGIN_DATA/silent" 2>/dev/null)
-  warn "Silent mode is on${since:+ (since $since)}: only prompts that need you ring, and finished turns stay quiet. The test alert below rings anyway."
-  warn "To hear every alert again, type /doorbell:silent off"
+if command -v jq >/dev/null 2>&1; then
+  case "$(bash "$HERE/silent.sh" "$CLAUDE_PLUGIN_DATA" status | head -n 1)" in
+    "Silent mode is on"*)
+      warn "Silent mode is on: only prompts that need you ring, and finished turns stay quiet. The test alert below rings anyway."
+      warn "To hear every alert again, type /doorbell:silent off, or turn off Silent mode in Doorbell's options." ;;
+  esac
 fi
 
 if command -v jq >/dev/null 2>&1; then

@@ -15,9 +15,10 @@ Doorbell is three shell scripts.
 
 - reads the event that Claude Code hands it, the list of open windows that VS Code keeps
   in `~/Library/Application Support/Code/User/globalStorage/storage.json`, the
-  `.code-workspace` files in the project folder and its parent folder, and about the last
+  `.code-workspace` files in the project folder and its parent folder, about the last
   8 MB of the chat's transcript, the file that the event names, from which it takes only
-  the chat's name;
+  the chat's name, and Claude Code's settings file, `~/.claude/settings.json`, from which
+  it takes only its own Silent mode switch;
 - plays a system sound with `afplay`, shows a banner with terminal-notifier (or with
   `osascript` when terminal-notifier is missing or refused) and, with the `speak` option
   on, speaks with `say`. A click on the banner runs `/usr/bin/open` on a VS Code folder or
@@ -33,12 +34,14 @@ and sends one test alert through `notify.sh`. If macOS has never been asked whet
 terminal-notifier may show notifications, it also registers the terminal-notifier app with
 macOS and opens it once, so that macOS shows its permission dialog.
 
-**`silent.sh`** runs only when you type `/doorbell:silent`. It creates or deletes the file
-`silent` in the same folder, which turns silent mode on or off. When silent mode goes off,
-it deletes the list of the silent-mode banner, removes that banner, and tells Claude, in
-that chat, the names of the chats that were still in it. Claude cannot run the command by
-itself: the skill is for manual use only, and the permission it carries covers this one
-script.
+**`silent.sh`** runs only when you type `/doorbell:silent`, and through `doctor.sh`, which
+asks it whether silent mode is on. It sets Doorbell's Silent mode switch with Claude Code's
+own command, `claude plugin configure`, as the options form does, and reads the switch back
+from the settings file. Where the `claude` command is missing, it creates or deletes the
+file `silent` in the same folder instead. When silent mode goes off, it deletes the list of
+the silent-mode banner, removes that banner, and tells Claude, in that chat, the names of
+the chats that were still in it. Claude cannot run the command by itself: the skill is for
+manual use only, and the permission it carries covers this one script.
 
 None of the scripts makes a network request. The only permission they need is the macOS consent
 to show notifications: for terminal-notifier, or for Script Editor when Doorbell falls back

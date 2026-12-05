@@ -58,9 +58,10 @@ name yet shows **Claude · web**.
   chat. A prompt that needs you always rings.
 - **Quiet for scripts.** Doorbell stays silent for `claude -p`, SDK scripts and cron jobs,
   because nobody is waiting at a window.
-- **Silent mode when you want quiet.** Type `/doorbell:silent` and only prompts that need
-  you ring. Finished turns stay quiet, and turns that end with an error or a pause share
-  one banner without a sound. [Silent mode](#silent-mode) has the details.
+- **Silent mode when you want quiet.** Switch it on in Doorbell's options, or type
+  `/doorbell:silent`, and only prompts that need you ring. Finished turns stay quiet, and
+  turns that end with an error or a pause share one banner without a sound.
+  [Silent mode](#silent-mode) has the details.
 - **Heard in Focus.** A Focus mode hides the banner, but not the sound. For fewer rings use
   silent mode, and for none at all the `mute` option.
 - **Out of the way.** Claude Code does not wait for Doorbell. Its hooks run in the
@@ -122,6 +123,7 @@ what you should see.
 | `sound_error` | `Basso` | Sound when a turn was stopped by an error. |
 | `speak` | `false` | After the sound, a voice says which project is calling. |
 | `voice` | system voice | A voice from `say -v '?'`. |
+| `silent` | `false` | [Silent mode](#silent-mode): only prompts that need you ring. A change applies to every open chat at once. |
 | `mute` | `false` | No sound and no banner. Events are still logged. |
 
 The form shows a text field empty until you set it. An empty field means the default from
@@ -136,8 +138,9 @@ claude plugin install doorbell@slavic-sensei --config language=cs
 
 ## Silent mode
 
-For a stretch of work in which you want to hear only what stops Claude, type this in any
-Claude Code chat:
+For a stretch of work in which you want to hear only what stops Claude, switch on
+**Silent mode** in Doorbell's options: type `/plugins` and click the gear icon on Doorbell's
+row. Or type this in any Claude Code chat:
 
 ```text
 /doorbell:silent
@@ -149,11 +152,11 @@ that ends with an error, or pauses while background work goes on, is listed in o
 titled **Silent mode**, which makes no sound. It names the chats, errors first, and a click
 opens the first one. A chat leaves it when one of its turns ends normally.
 
-Silent mode applies to every chat at once and stays on, also after a restart, until you type
-`/doorbell:silent off`. The reply then names the chats that were still in the banner.
-`/doorbell:silent status` tells you whether silent mode is on. Only a command you type turns
-it on or off: Claude cannot do it by itself. The [guide](docs/GUIDE.md#silent-mode) has the
-details.
+The switch and the command are two ways to the same thing. Silent mode applies to every chat
+at once and stays on, also after a restart, until you switch it off in the options or type
+`/doorbell:silent off`. The command's reply then names the chats that were still in the
+banner. `/doorbell:silent status` tells you whether silent mode is on. Only you turn it on or
+off: Claude cannot do it by itself. The [guide](docs/GUIDE.md#silent-mode) has the details.
 
 ## How a click finds the window and the chat
 
@@ -201,7 +204,7 @@ brings VS Code forward. The [guide](docs/GUIDE.md#how-a-click-works) has the det
 
 ## Privacy and security
 
-Doorbell is about 700 lines of shell in three scripts, short enough to read before you
+Doorbell is about 800 lines of shell in three scripts, short enough to read before you
 install: [notify.sh](plugins/doorbell/scripts/notify.sh), which Claude Code runs as a hook,
 [doctor.sh](plugins/doorbell/scripts/doctor.sh), the setup check, and
 [silent.sh](plugins/doorbell/scripts/silent.sh), which turns silent mode on and off.
@@ -215,6 +218,8 @@ install: [notify.sh](plugins/doorbell/scripts/notify.sh), which Claude Code runs
 - **For the chat's name, Doorbell reads the end of the chat's transcript,** the file in
   which Claude Code keeps the conversation, about its last 8 MB. It takes only the lines
   that hold the name.
+- **To know whether silent mode is on,** Doorbell reads one value from Claude Code's
+  settings file, `~/.claude/settings.json`: its own Silent mode switch.
 - **The log records** the time, the first characters of the session id, the event, the
   tool or MCP server (or the kind of notification or error), the project name, where
   Claude Code runs and what Doorbell did. It holds no message text, no commands and no chat
@@ -240,7 +245,7 @@ Start with `/doorbell:doctor`. It names what is wrong and how to fix it.
 | The title shows **Claude · project**, not the chat's name | The chat has no name yet. Claude Code names a new chat soon after your first prompt, or you name it yourself with `/rename`. |
 | A click does nothing or only shows VS Code | terminal-notifier is missing, or Doorbell could not tell which window holds the project. Run `/doorbell:doctor`. |
 | No ring after a short answer | Turns shorter than `min_done_seconds` stay silent on purpose. Lower it, or set it to `0` to hear every turn. |
-| Approvals ring, but finished turns do not | Silent mode is on. `/doorbell:silent status` tells you, and `/doorbell:silent off` turns it off. |
+| Approvals ring, but finished turns do not | Silent mode is on. `/doorbell:silent status` tells you. Switch it off in Doorbell's options, or type `/doorbell:silent off`. |
 | It rings while you are looking at the chat | Doorbell cannot tell where you are looking. It skips only turns shorter than `min_done_seconds`, so raise that number for fewer rings, or turn on [silent mode](#silent-mode). The time limit never silences approvals, questions or errors. |
 
 Every alert, and every decision not to alert, is written to

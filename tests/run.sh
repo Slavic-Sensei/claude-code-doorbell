@@ -39,11 +39,20 @@ case "$name" in
     exit "${STUB_NOTIFIER_EXIT:-0}" ;;
   osascript) exit "${STUB_OSASCRIPT_EXIT:-0}" ;;
   say)       if [ "${1:-}" = "-v" ] && [ -n "${STUB_BAD_VOICE:-}" ]; then exit 1; fi ;;
+  claude)    # plugin configure ID --values-stdin: saves the options as Claude Code does
+    [ -n "${STUB_CLAUDE_EXIT:-}" ] && exit "$STUB_CLAUDE_EXIT"
+    if [ "${1:-} ${2:-} ${4:-}" = "plugin configure --values-stdin" ]; then
+      settings="${CLAUDE_CONFIG_DIR:?}/settings.json"; mkdir -p "$CLAUDE_CONFIG_DIR"
+      [ -f "$settings" ] || echo '{}' >"$settings"
+      jq --arg id "$3" --argjson v "$(cat)" \
+        '.pluginConfigs[$id].options += ($v | map_values(if . == "true" then true elif . == "false" then false else . end))' \
+        "$settings" >"$settings.new" && mv "$settings.new" "$settings"
+    fi ;;
 esac
 exit 0
 EOF
 chmod +x "$STUBS/stub"
-for tool in terminal-notifier afplay osascript say open; do ln -s stub "$STUBS/$tool"; done
+for tool in terminal-notifier afplay osascript say open claude; do ln -s stub "$STUBS/$tool"; done
 
 # --- fixture: projects and the window list VS Code would keep for them ---------------------
 
@@ -100,13 +109,15 @@ PROJECT="$P/alpha"
 
 # --- helpers -------------------------------------------------------------------------------
 
-new_case() { n=$((n + 1)); DATA="$WORK/data-$n"; mkdir -p "$DATA"; }
+# Each case has a data directory named as Claude Code names Doorbell's, and a settings folder
+# of its own, so that no case sees another's options and none sees the real ones.
+new_case() { n=$((n + 1)); DATA="$WORK/data-$n/doorbell-slavic-sensei"; mkdir -p "$DATA"; }
 
 # hook DRY PAYLOAD [VAR=value ...] — run the hook script in a clean environment, with the
 # bash 3.2 that ships with macOS.
 hook() {
   local dry="$1" payload="$2"; shift 2
-  env -i PATH="$STUBS:$PATH" HOME="$WORK/home" CLAUDE_PLUGIN_DATA="$DATA" \
+  env -i PATH="$STUBS:$PATH" HOME="$WORK/home" CLAUDE_PLUGIN_DATA="$DATA" CLAUDE_CONFIG_DIR="$DATA/config" \
       CLAUDE_CODE_ENTRYPOINT=claude-vscode CLAUDE_PROJECT_DIR="$PROJECT" \
       VSCODE_CODE_CACHE_PATH="$CODE_CACHE" DOORBELL_VSCODE_STATE="$STATE_FILE" \
       DOORBELL_CALLS="$DATA/calls.tsv" DOORBELL_DRY_RUN="$dry" "$@" /bin/bash "$NOTIFY" <<<"$payload"
@@ -114,7 +125,7 @@ hook() {
 fire()    { local payload="$1"; shift; hook 1 "$payload" "$@"; }    # the alert is recorded, not sent
 deliver() { local payload="$1"; shift; hook "" "$payload" "$@"; }   # the alert goes to the stand-ins
 doctor()  {
-  env -i PATH="$STUBS:$PATH" HOME="$WORK/home" CLAUDE_PLUGIN_DATA="$DATA" \
+  env -i PATH="$STUBS:$PATH" HOME="$WORK/home" CLAUDE_PLUGIN_DATA="$DATA" CLAUDE_CONFIG_DIR="$DATA/config" \
       DOORBELL_CALLS="$DATA/calls.tsv" "$@" /bin/bash "$DOCTOR"
 }
 
@@ -655,7 +666,10 @@ PROJECT="$P/alpha"
 
 S2="22222222-2222-3333-4444-555555555555"
 S3="33333333-2222-3333-4444-555555555555"
-silence()    { mkdir -p "$DATA"; : >"$DATA/silent"; }   # what /doorbell:silent leaves behind
+switch_to()  { mkdir -p "$DATA/config"; jq -n --argjson v "$1" '{pluginConfigs: {"doorbell@slavic-sensei": {options: {silent: $v}}}}' >"$DATA/config/settings.json"; }
+switch_now() { jq -r '.pluginConfigs["doorbell@slavic-sensei"].options.silent' "$DATA/config/settings.json" 2>/dev/null; }
+silence()    { switch_to true; }                        # Silent mode switched on in the options
+mark()       { mkdir -p "$DATA"; : >"$DATA/silent"; }   # what /doorbell:silent leaves without the claude command
 listed()     { cut -f1,4 "$DATA/silent.summary" 2>/dev/null | tr '\t\n' ': '; }   # kind:name of each chat
 removed()    { grep -c "^terminal-notifier	-remove	doorbell-silent$" "$DATA/calls.tsv" 2>/dev/null; }
 failure_in() { printf '{"hook_event_name":"StopFailure","session_id":"%s","error":"rate_limit","last_assistant_message":"API Error: Rate limit reached"}' "$1"; }
@@ -696,11 +710,34 @@ expect_eq "delivered in silent mode: a finished turn plays no sound and shows no
 deliver "$(permission Bash)"
 expect_eq "  while an approval sounds as always" "$(grep '^afplay' "$DATA/calls.tsv" | cut -f2)" "/System/Library/Sounds/Funk.aiff"
 
-new_case; silence; age "$DATA/silent" 300000
+new_case; mark; age "$DATA/silent" 300000
 fire "$(prompt)"
-expect_eq  "silent mode outlasts the cleanup of old state files" "$(state_of "$DATA/silent")" "present"
+expect_eq  "the mark that holds silent mode outlasts the cleanup of old state files" "$(state_of "$DATA/silent")" "present"
 age "$DATA/state/$SESSION.start" 60; fire "$(stop)"
 expect_log "  and still holds" "silent: done"
+
+new_case
+fire "$(stop)" CLAUDE_PLUGIN_OPTION_SILENT=true
+expect_log "without a saved switch, the option handed to the chat counts" "silent: done"
+new_case; switch_to false
+fire "$(stop)" CLAUDE_PLUGIN_OPTION_SILENT=true
+expect_log "a saved switch wins over the option the chat was handed when it loaded" "dry run: done"
+new_case; switch_to '"true"'
+fire "$(stop)"
+expect_log "a switch saved as text counts as well" "silent: done"
+new_case; mkdir -p "$DATA/config"
+jq -n '{pluginConfigs: {"doorbell@elsewhere": {options: {silent: true}}}}' >"$DATA/config/settings.json"
+fire "$(stop)"
+expect_log "the switch of a Doorbell from another marketplace does not count" "dry run: done"
+new_case; mkdir -p "$DATA/config"; echo 'not json' >"$DATA/config/settings.json"
+fire "$(stop)" CLAUDE_PLUGIN_OPTION_SILENT=true
+expect_log "a settings file that cannot be read: the option handed over counts" "silent: done"
+new_case; mkdir -p "$DATA/config"; echo 'not json' >"$DATA/config/settings.json"
+fire "$(stop)"
+expect_log "  and without it every turn rings" "dry run: done"
+new_case; switch_to true
+fire "$(stop)" CLAUDE_CONFIG_DIR="$DATA/elsewhere"
+expect_log "the settings are read where CLAUDE_CONFIG_DIR points" "dry run: done"
 
 echo "Silent mode: one banner for errors and pauses"
 new_case; silence
@@ -752,44 +789,79 @@ new_case; silence
 for i in 1 2 3 4 5 6; do fire "$(failure_in "chat-$i")" & done; wait
 expect_eq "six errors at once, from six chats: all six are listed" "$(grep -c . "$DATA/silent.summary")" "6"
 
+new_case; silence
+fire "$(failure_in "$SESSION")"
+switch_to false
+fire "$(permission Bash)"
+expect_eq "switched off in the options: the banner's list goes at the next event of any chat" "$(state_of "$DATA/silent.summary")" "absent"
+expect_eq "  and so does the banner" "$(removed)" "1"
+
 echo "Silent mode: the command"
-silent_cmd() { env -i PATH="$STUBS:$PATH" HOME="$WORK/home" DOORBELL_CALLS="$DATA/calls.tsv" /bin/bash "$SILENT_SH" "$DATA" "$@"; }
+# silent_cmd WORD [VAR=value ...] — /doorbell:silent WORD, with the stand-in for the claude command.
+silent_cmd() {
+  local word="$1"; shift
+  env -i PATH="$STUBS:$PATH" HOME="$WORK/home" CLAUDE_CONFIG_DIR="$DATA/config" DOORBELL_CALLS="$DATA/calls.tsv" \
+      "$@" /bin/bash "$SILENT_SH" "$DATA" "$word"
+}
+configured() { if [ -f "$DATA/calls.tsv" ]; then grep -c "^claude	plugin	configure	doorbell@slavic-sensei	--values-stdin$" "$DATA/calls.tsv"; else echo 0; fi; }
+NO_CLAUDE="DOORBELL_CLAUDE=$WORK/no-claude"
 new_case
 out=$(silent_cmd ""; echo "exit=$?")
-expect_eq  "/doorbell:silent turns silent mode on" "$(state_of "$DATA/silent")" "present"
-expect_has "  says so" "$out" "Silent mode is on (since "
+expect_eq  "/doorbell:silent switches Silent mode on in the options" "$(switch_now)" "true"
+expect_eq  "  through Claude Code's own command" "$(configured)" "1"
+expect_has "  says so" "$out" "Silent mode is on: its switch in Doorbell's options is on now."
 expect_has "  and exits 0" "$out" "exit=0"
-age "$DATA/silent" 60
+expect_eq  "  it leaves no mark" "$(state_of "$DATA/silent")" "absent"
 out=$(silent_cmd on)
 expect_has "a second time it says it was on already" "$out" "already on"
-expect_eq  "  and keeps the time it was turned on" "$(( $(date +%s) - $(/usr/bin/stat -f %m "$DATA/silent") >= 59 ))" "1"
+expect_eq  "  and sets nothing" "$(configured)" "1"
 printf 'error\t%s\t%s\tweb · Fix the login\npaused\t%s\t%s\tdocs\n' "$SESSION" "$P/alpha" "$S2" "$P/beta" >"$DATA/silent.summary"
 out=$(silent_cmd status)
-expect_has "status says it is on" "$out" "Silent mode is on"
+expect_has "status says it is on, and by what" "$out" "Silent mode is on: its switch in Doorbell's options is on."
 expect_has "  and which chats the banner lists" "$out" "web · Fix the login (error), docs (paused)"
-expect_eq  "  and changes nothing" "$(state_of "$DATA/silent") $(state_of "$DATA/silent.summary")" "present present"
+expect_eq  "  and changes nothing" "$(configured) $(state_of "$DATA/silent.summary")" "1 present"
 : >"$DATA/calls.tsv"
 out=$(silent_cmd OFF)
-expect_eq  "'off' turns it off, in capitals too" "$(state_of "$DATA/silent")" "absent"
-expect_has "  says so" "$out" "Silent mode is off"
+expect_eq  "'off' switches it off, in capitals too" "$(switch_now)" "false"
+expect_has "  says so" "$out" "Silent mode is off: every alert rings again."
 expect_has "  names the chats still in the banner" "$out" "Still in the silent-mode banner: web · Fix the login (error), docs (paused)."
 expect_eq  "  deletes their list" "$(state_of "$DATA/silent.summary")" "absent"
 expect_eq  "  and removes the banner" "$(removed)" "1"
-out=$(silent_cmd off; echo "exit=$?")
-expect_has "a second time it says it was off already" "$out" "already off"
+expect_has "a second time it says it was off already" "$(silent_cmd off)" "already off"
 expect_has "status says it is off" "$(silent_cmd status)" "Silent mode is off"
+new_case; switch_to true
+silent_cmd off >/dev/null
+expect_eq "it switches off what was switched on in the options form" "$(switch_now)" "false"
+
+new_case
+out=$(silent_cmd "" "$NO_CLAUDE")
+expect_eq  "without the claude command a mark holds silent mode" "$(state_of "$DATA/silent")" "present"
+expect_has "  and the answer says why" "$out" "could not set its switch"
+expect_has "  status tells it apart" "$(silent_cmd status "$NO_CLAUDE")" "through a mark"
+silent_cmd off "$NO_CLAUDE" >/dev/null
+expect_eq  "  'off' removes the mark" "$(state_of "$DATA/silent")" "absent"
+new_case
+silent_cmd "" STUB_CLAUDE_EXIT=1 >/dev/null
+expect_eq  "when the claude command fails, a mark holds it as well" "$(state_of "$DATA/silent")" "present"
+new_case; switch_to true
+out=$(silent_cmd off "$NO_CLAUDE")
+expect_has "a switch it cannot change: 'off' says where to turn it off" "$out" "Silent mode stays on"
+expect_eq  "  and the switch stays on" "$(switch_now)" "true"
+new_case; mark
+silent_cmd off >/dev/null
+expect_eq "the mark of version 0.3.0 goes with 'off'" "$(state_of "$DATA/silent")" "absent"
 
 new_case
 out=$(silent_cmd loud)
 expect_has "an unknown word changes nothing" "$out" "nothing changed"
-expect_eq  "  silent mode stays off" "$(state_of "$DATA/silent")" "absent"
+expect_eq  "  silent mode stays off" "$(state_of "$DATA/silent") $(configured)" "absent 0"
 # shellcheck disable=SC2016  # the placeholder itself, as Claude Code would leave it unfilled
 silent_cmd '$ARGUMENTS' >/dev/null
-expect_eq  "  nor does the placeholder, should Claude Code ever leave it unfilled" "$(state_of "$DATA/silent")" "absent"
+expect_eq  "  nor does the placeholder, should Claude Code ever leave it unfilled" "$(state_of "$DATA/silent") $(configured)" "absent 0"
 silence
 # shellcheck disable=SC2016
 silent_cmd '$ARGUMENTS' >/dev/null
-expect_eq  "  in either direction" "$(state_of "$DATA/silent")" "present"
+expect_eq  "  in either direction" "$(switch_now)" "true"
 
 new_case
 printf 'error\t%s\t\tleft over\n' "$SESSION" >"$DATA/silent.summary"
@@ -802,8 +874,8 @@ expect_has "without a data folder nothing changes" "$out" "nothing changed"
 expect_has "  and it exits 0" "$out" "exit=0"
 (cd "$DATA" && env -i PATH="$STUBS:$PATH" HOME="$WORK/home" /bin/bash "$SILENT_SH" relative on >/dev/null)
 expect_eq  "  nor with a folder that is not an absolute path" "$(state_of "$DATA/relative")" "absent"
-env -i PATH="$STUBS:$PATH" HOME="$WORK/home" /bin/bash "$SILENT_SH" "$DATA/new" on >/dev/null
-expect_eq  "a data folder that does not exist yet is made" "$(state_of "$DATA/new/silent")" "present"
+env -i PATH="$STUBS:$PATH" HOME="$WORK/home" "$NO_CLAUDE" /bin/bash "$SILENT_SH" "$DATA/new" on >/dev/null
+expect_eq  "a data folder that does not exist yet is made for the mark" "$(state_of "$DATA/new/silent")" "present"
 out=$(silent_cmd off 2>&1 >/dev/null; echo "exit=$?")
 expect_eq  "nothing on stderr" "$out" "exit=0"
 
@@ -827,10 +899,10 @@ filled() {
   printf '%s' "$c"
 }
 new_case
-env -i PATH="$STUBS:$PATH" HOME="$WORK/home" /bin/bash -c "$(filled '')" >/dev/null
-expect_eq "filled in as Claude Code does: /doorbell:silent turns it on" "$(state_of "$DATA/silent")" "present"
-env -i PATH="$STUBS:$PATH" HOME="$WORK/home" /bin/bash -c "$(filled off)" >/dev/null
-expect_eq "  and /doorbell:silent off turns it off" "$(state_of "$DATA/silent")" "absent"
+env -i PATH="$STUBS:$PATH" HOME="$WORK/home" CLAUDE_CONFIG_DIR="$DATA/config" /bin/bash -c "$(filled '')" >/dev/null
+expect_eq "filled in as Claude Code does: /doorbell:silent switches it on" "$(switch_now)" "true"
+env -i PATH="$STUBS:$PATH" HOME="$WORK/home" CLAUDE_CONFIG_DIR="$DATA/config" /bin/bash -c "$(filled off)" >/dev/null
+expect_eq "  and /doorbell:silent off switches it off" "$(switch_now)" "false"
 
 # --- the setup check -----------------------------------------------------------------------
 

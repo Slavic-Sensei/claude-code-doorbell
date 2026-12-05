@@ -1,7 +1,7 @@
 {
   "name": "doorbell",
   "displayName": "Doorbell",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Sound and a clickable macOS banner when a Claude Code session in VS Code needs you or has finished. The click lands in the right window and the right chat.",
   "author": {
     "name": "Slavic-Sensei",
@@ -54,6 +54,12 @@
       "title": "Voice",
       "description": "A voice from `say -v '?'`. Empty uses the system voice (Zuzana when the language is cs).",
       "default": ""
+    },
+    "silent": {
+      "type": "boolean",
+      "title": "Silent mode",
+      "description": "Only prompts that need you ring: approvals, questions, plans and requests from MCP servers. Finished turns stay quiet, and turns that end with an error or pause are listed in one banner without a sound. A change applies to every open chat at once. /doorbell:silent and /doorbell:silent off switch it too.",
+      "default": false
     },
     "mute": {
       "type": "boolean",

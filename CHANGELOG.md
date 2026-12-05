@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.1 — 2026-12-06
+
+### Added
+
+- Silent mode has a switch in Doorbell's options, next to Mute. A change applies to every
+  open chat at once: Doorbell reads the switch from Claude Code's settings file each time a
+  chat would ring, not only when the chat loads the plugin.
+
+### Changed
+
+- `/doorbell:silent` and `/doorbell:silent off` set that same switch, so either way turns
+  silent mode on or off. Where the `claude` command is missing, they keep using a mark in
+  Doorbell's data folder, as 0.3.0 did, and a mark left by 0.3.0 still counts.
+- Switched off in the options, silent mode removes its banner at the next event of any chat.
+- `/doorbell:silent status` and `/doorbell:doctor` say what holds silent mode on, and no
+  longer since when.
+
 ## 0.3.0 — 2026-12-05
 
 ### Added

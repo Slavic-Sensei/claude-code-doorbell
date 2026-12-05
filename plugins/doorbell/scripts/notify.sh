@@ -21,10 +21,15 @@ DATA_DIR="${CLAUDE_PLUGIN_DATA:-$HOME/.claude/doorbell}"
 STATE_DIR="$DATA_DIR/state"
 LOG_FILE="$DATA_DIR/doorbell.log"
 # Silent mode lives next to the state directory, not in it: state files are deleted after two
-# days, and silent mode lasts until the user turns it off (scripts/silent.sh).
+# days, and silent mode lasts until the user turns it off. The mark is what /doorbell:silent
+# leaves when it cannot set the switch in the options (scripts/silent.sh).
 SILENT_FILE="$DATA_DIR/silent"
 SUMMARY_FILE="$DATA_DIR/silent.summary"   # the chats in the silent-mode banner
 SUMMARY_GROUP="doorbell-silent"
+# The options as the form in /plugins saves them, and the plugin's id there, which its data
+# directory spells with a dash: doorbell-slavic-sensei is doorbell@slavic-sensei.
+SETTINGS_FILE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+PLUGIN_ID="doorbell@$(basename "$DATA_DIR" | sed 's/^doorbell-//')"
 VSCODE_BUNDLE="com.microsoft.VSCode"
 VSCODE_STATE="${DOORBELL_VSCODE_STATE:-$HOME/Library/Application Support/Code/User/globalStorage/storage.json}"
 
@@ -47,6 +52,19 @@ if { : >>"$LOG_FILE"; } 2>/dev/null; then exec 2>>"$LOG_FILE"; else exec 2>/dev/
 # live here and not in plugin.json alone.
 option() { local name="CLAUDE_PLUGIN_OPTION_$1"; printf '%s' "${!name:-$2}"; }
 is_on() { case "$1" in 1|true|TRUE|True|yes|on) return 0 ;; *) return 1 ;; esac; }
+
+# Silent mode is on when its switch is. Claude Code hands a chat its options when it loads the
+# plugin, so a chat would hear of a change only after /reload-plugins. The switch is therefore
+# read from the settings file, where the form and /doorbell:silent save it, and a change reaches
+# every chat at once. Without a value saved there, the option as handed over counts. So does the
+# mark that /doorbell:silent leaves when it cannot set the switch.
+silent_on() {
+  local saved
+  [ -f "$SILENT_FILE" ] && return 0
+  saved=$(jq -r --arg id "$PLUGIN_ID" '.pluginConfigs[$id].options.silent | if . == null then empty else tostring end' \
+          "$SETTINGS_FILE" 2>/dev/null)
+  is_on "${saved:-$(option SILENT false)}"
+}
 
 LANGUAGE=$(option LANGUAGE en)
 MUTE=$(option MUTE false)
@@ -221,7 +239,13 @@ esac
 
 # A chat leaves the silent-mode banner as soon as a turn of it ends normally, however short.
 # Nothing pops up for that, because good news need not interrupt: the banner shows the list
-# as it is the next time it appears, and it goes away when nobody is left in it.
+# as it is the next time it appears, and it goes away when nobody is left in it. When silent
+# mode has been switched off in the options, which runs no script, the banner goes at the next
+# event of any chat.
+summary_clear() {
+  rm -f "$SUMMARY_FILE"
+  [ -n "$NOTIFIER" ] && "$NOTIFIER" -remove "$SUMMARY_GROUP" 2>/dev/null
+}
 summary_drop() {
   local held=0 rest
   awk -F'\t' -v s="$session" '$2 == s { found = 1 } END { exit !found }' "$SUMMARY_FILE" 2>/dev/null || return 0
@@ -230,13 +254,16 @@ summary_drop() {
   if [ -n "$rest" ]; then
     printf '%s\n' "$rest" >"$SUMMARY_FILE.$$" && mv "$SUMMARY_FILE.$$" "$SUMMARY_FILE"
   else
-    rm -f "$SUMMARY_FILE"
-    [ -n "$NOTIFIER" ] && "$NOTIFIER" -remove "$SUMMARY_GROUP" 2>/dev/null
+    summary_clear
   fi
   [ "$held" = 1 ] && rmdir "$SUMMARY_FILE.mutex" 2>/dev/null
 }
-if [ "$event" = "Stop" ] && [ "$kind" = "done" ] && [ -f "$SUMMARY_FILE" ]; then
-  summary_drop
+if [ -f "$SUMMARY_FILE" ]; then
+  if ! silent_on; then
+    summary_clear
+  elif [ "$event" = "Stop" ] && [ "$kind" = "done" ]; then
+    summary_drop
+  fi
 fi
 
 turn_note=""
@@ -292,7 +319,7 @@ fi
 # turn that ended with an error or paused goes into one banner without a sound, further down.
 # The setup check's test alert passes, so that the check still shows whether alerts work.
 silent=0
-if [ "$kind" != "attention" ] && [ -f "$SILENT_FILE" ] && [ -z "${DOORBELL_IGNORE_SILENT:-}" ]; then
+if [ "$kind" != "attention" ] && [ -z "${DOORBELL_IGNORE_SILENT:-}" ] && silent_on; then
   if [ "$kind" = "done" ]; then
     log "silent: done$turn_note"; exit 0
   fi
