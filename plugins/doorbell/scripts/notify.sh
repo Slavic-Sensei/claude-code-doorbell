@@ -20,6 +20,11 @@ export LC_ALL=en_US.UTF-8   # cut, sed and tr must count characters, not bytes
 DATA_DIR="${CLAUDE_PLUGIN_DATA:-$HOME/.claude/doorbell}"
 STATE_DIR="$DATA_DIR/state"
 LOG_FILE="$DATA_DIR/doorbell.log"
+# Silent mode lives next to the state directory, not in it: state files are deleted after two
+# days, and silent mode lasts until the user turns it off (scripts/silent.sh).
+SILENT_FILE="$DATA_DIR/silent"
+SUMMARY_FILE="$DATA_DIR/silent.summary"   # the chats in the silent-mode banner
+SUMMARY_GROUP="doorbell-silent"
 VSCODE_BUNDLE="com.microsoft.VSCode"
 VSCODE_STATE="${DOORBELL_VSCODE_STATE:-$HOME/Library/Application Support/Code/User/globalStorage/storage.json}"
 
@@ -65,6 +70,8 @@ case "$LANGUAGE" in
     T_PLAN="Plán čeká na schválení";      T_MCP="MCP server žádá vstup"
     T_WAITING="Čeká na tebe";             T_OPEN="Pokračuj v chatu"
     T_PAUSED="Pozastaveno — na pozadí se ještě pracuje"
+    T_SILENT="Tichý režim";               T_ERRORS="Chyby";   T_PAUSES="Pozastaveno"
+    W_ERROR="chyba";                      W_PAUSED="pozastaveno"
     S_ATTENTION="čeká na tebe";           S_DONE="hotovo";    S_ERROR="chyba"
     DEFAULT_VOICE="Zuzana" ;;
   *)
@@ -73,6 +80,8 @@ case "$LANGUAGE" in
     T_PLAN="Plan ready for review";       T_MCP="MCP server asks for input"
     T_WAITING="Waiting for you";          T_OPEN="Open the chat to continue"
     T_PAUSED="Paused — background work is still running"
+    T_SILENT="Silent mode";               T_ERRORS="Errors";  T_PAUSES="Paused"
+    W_ERROR="error";                      W_PAUSED="paused"
     S_ATTENTION="needs you";              S_DONE="finished";  S_ERROR="error"
     DEFAULT_VOICE="" ;;   # empty = the system voice
 esac
@@ -103,6 +112,21 @@ log() {
 
 now=$(date +%s)
 age_of() { echo $(( now - $(/usr/bin/stat -f %m "$1" 2>/dev/null || echo 0) )); }
+
+# Hook processes start within milliseconds of each other, so whatever one of them reads and
+# then rewrites needs a lock. mkdir is atomic. A lock left behind by a killed process is
+# cleared after five seconds, and after two seconds the caller goes on without the lock: a
+# second ring is better than none. Returns 1 when the lock could not be had.
+lock() {
+  local tries=0 made
+  while [ "$tries" -lt 40 ]; do
+    mkdir "$1" 2>/dev/null && return 0
+    made=$(/usr/bin/stat -f %m "$1" 2>/dev/null) && [ $((now - made)) -ge 5 ] && rmdir "$1" 2>/dev/null
+    tries=$((tries + 1))
+    sleep 0.05
+  done
+  return 1
+}
 
 # Headless runs (claude -p, SDK scripts, cron jobs) have nobody waiting at a window.
 case "$entrypoint" in
@@ -195,6 +219,26 @@ case "$event" in
   *) exit 0 ;;
 esac
 
+# A chat leaves the silent-mode banner as soon as a turn of it ends normally, however short.
+# Nothing pops up for that, because good news need not interrupt: the banner shows the list
+# as it is the next time it appears, and it goes away when nobody is left in it.
+summary_drop() {
+  local held=0 rest
+  awk -F'\t' -v s="$session" '$2 == s { found = 1 } END { exit !found }' "$SUMMARY_FILE" 2>/dev/null || return 0
+  lock "$SUMMARY_FILE.mutex" && held=1
+  rest=$(awk -F'\t' -v s="$session" 'NF && $2 != s' "$SUMMARY_FILE" 2>/dev/null)
+  if [ -n "$rest" ]; then
+    printf '%s\n' "$rest" >"$SUMMARY_FILE.$$" && mv "$SUMMARY_FILE.$$" "$SUMMARY_FILE"
+  else
+    rm -f "$SUMMARY_FILE"
+    [ -n "$NOTIFIER" ] && "$NOTIFIER" -remove "$SUMMARY_GROUP" 2>/dev/null
+  fi
+  [ "$held" = 1 ] && rmdir "$SUMMARY_FILE.mutex" 2>/dev/null
+}
+if [ "$event" = "Stop" ] && [ "$kind" = "done" ] && [ -f "$SUMMARY_FILE" ]; then
+  summary_drop
+fi
+
 turn_note=""
 if { [ "$kind" = "done" ] || [ "$kind" = "paused" ]; } && [ -f "$STATE_DIR/$session.start" ]; then
   elapsed=$(age_of "$STATE_DIR/$session.start")
@@ -219,17 +263,10 @@ window="$DEDUPE_SECONDS"
 stamp="$STATE_DIR/$session.$kind.last"
 mutex="$stamp.mutex"
 
-# Hook processes of one session start within milliseconds of each other, so reading and
-# renewing the stamp has to be one step. mkdir is atomic. A mutex left behind by a killed
-# process is cleared after five seconds, and when the mutex cannot be had at all the alert
-# goes out anyway: a second ring is better than none.
-arrived=$now; held=0; tries=0
-while [ "$tries" -lt 40 ]; do
-  if mkdir "$mutex" 2>/dev/null; then held=1; break; fi
-  made=$(/usr/bin/stat -f %m "$mutex" 2>/dev/null) && [ $((arrived - made)) -ge 5 ] && rmdir "$mutex" 2>/dev/null
-  tries=$((tries + 1))
-  sleep 0.05
-done
+# Hook processes of one session start together, so reading and renewing the stamp has to be
+# one step.
+arrived=$now; held=0
+lock "$mutex" && held=1
 # The question is whether somebody alerted shortly before this event arrived or at any time
 # since, however long the wait for the mutex took. A stamp later than the present moment is
 # a clock that was set back, not an alert.
@@ -248,6 +285,18 @@ fi
 
 if is_on "$MUTE"; then
   log "muted: $kind"; exit 0
+fi
+
+# Silent mode lets through only what keeps a session waiting for the user: approvals,
+# questions, plans and requests for input. A finished turn waits for nobody and stays quiet. A
+# turn that ended with an error or paused goes into one banner without a sound, further down.
+# The setup check's test alert passes, so that the check still shows whether alerts work.
+silent=0
+if [ "$kind" != "attention" ] && [ -f "$SILENT_FILE" ] && [ -z "${DOORBELL_IGNORE_SILENT:-}" ]; then
+  if [ "$kind" = "done" ]; then
+    log "silent: done$turn_note"; exit 0
+  fi
+  silent=1
 fi
 
 case "$kind" in
@@ -343,31 +392,96 @@ body=$(printf '%s' "$body" | tr '\n\t' '  ' \
        | sed -E 's/[*`#]+//g; s/ +/ /g; s/^[^[:alnum:]]+//' | cut -c1-140)
 [ -n "$body" ] || body="$T_OPEN"
 
-# Click-through is built for VS Code itself. Its forks report the same entry point but keep
-# their state elsewhere and answer to another bundle id, so there the banner stays plain.
-click=""; click_kind="none"
-if [ "$entrypoint" = "claude-vscode" ]; then
+# What a click does on a banner about session $2 in project folder $1: sets click, the command
+# to run, and click_kind. Click-through is built for VS Code itself. Its forks report the same
+# entry point but keep their state elsewhere and answer to another bundle id, so there the
+# banner stays plain.
+click_for() {
+  local target
+  click=""; click_kind="none"
+  [ "$entrypoint" = "claude-vscode" ] || return 0
   case "${VSCODE_CODE_CACHE_PATH:-/Application Support/Code/}" in
-    *"/Application Support/Code/"*)
-      click_kind="app"
-      target=$(window_target "$project_dir")
-      if [ -n "$target" ]; then
-        click="/usr/bin/open -b $VSCODE_BUNDLE $(shell_quote "$target")"; click_kind="window"
-        # The extension's own link then brings up this session's chat. VS Code hands such a
-        # link to whichever window has focus, hence the pause after the window switch. The
-        # link is left out when no window is known, because in a wrong window it starts a
-        # blank chat, and when the id is not a session id.
-        if is_uuid "$session"; then
-          click="$click && sleep $FOCUS_PAUSE && /usr/bin/open -b $VSCODE_BUNDLE 'vscode://anthropic.claude-code/open?session=$session'"
-          click_kind="chat"
-        fi
-      fi ;;
+    *"/Application Support/Code/"*) ;;
+    *) return 0 ;;
   esac
+  click_kind="app"
+  [ -n "$1" ] || return 0   # cd "" would stay in the hook's own directory: no folder, no window
+  target=$(window_target "$1")
+  [ -n "$target" ] || return 0
+  click="/usr/bin/open -b $VSCODE_BUNDLE $(shell_quote "$target")"; click_kind="window"
+  # The extension's own link then brings up the session's chat. VS Code hands such a link to
+  # whichever window has focus, hence the pause after the window switch. The link is left out
+  # when no window is known, because in a wrong window it starts a blank chat, and when the id
+  # is not a session id.
+  if is_uuid "$2"; then
+    click="$click && sleep $FOCUS_PAUSE && /usr/bin/open -b $VSCODE_BUNDLE 'vscode://anthropic.claude-code/open?session=$2'"
+    click_kind="chat"
+  fi
+}
+click_for "$project_dir" "$session"
+
+# The silent-mode banner lists the chats whose last turn ended with an error or paused. Its list
+# is a file with one line per chat: kind, session id, project folder and the name to show, in
+# the order shown: errors first, then pauses, each in alphabetical order. A fixed order makes
+# an unchanged list read the same, so a chat that pauses again and again does not bring the
+# banner back each time. It comes back only when the list changes.
+summary_add() {
+  local held=0 before after dir="$project_dir" label="$project${name:+ · $name}"
+  case "$dir" in *$'\t'*|*$'\n'*) dir="" ;; esac   # such a folder would break its line; no click then
+  lock "$SUMMARY_FILE.mutex" && held=1
+  before=$(cat "$SUMMARY_FILE" 2>/dev/null)
+  after=$({ awk -F'\t' -v s="$session" 'NF && $2 != s' <<<"$before"
+            printf '%s\t%s\t%s\t%s\n' "$kind" "$session" "$dir" "$label"; } | sort -t $'\t' -k1,1 -k4,4f)
+  count=$(grep -c . <<<"$after")
+  if [ "$after" = "$before" ]; then
+    summary_state="unchanged"
+  else
+    printf '%s\n' "$after" >"$SUMMARY_FILE.$$" && mv "$SUMMARY_FILE.$$" "$SUMMARY_FILE"
+    summary_show "$after"
+  fi
+  [ "$held" = 1 ] && rmdir "$SUMMARY_FILE.mutex" 2>/dev/null
+}
+
+# The banner for the list in $1: one for all chats, without a sound, and a click on it opens the
+# first chat in the list. A banner from AppleScript cannot be replaced, so without
+# terminal-notifier there is none; the list is kept for /doorbell:silent off to name.
+summary_show() {
+  local errors paused subtitle="" text
+  errors=$(grep -c "^error"$'\t' <<<"$1"); paused=$(grep -c "^paused"$'\t' <<<"$1")
+  [ "$errors" -gt 0 ] && subtitle="$T_ERRORS: $errors"
+  [ "$paused" -gt 0 ] && subtitle="${subtitle:+$subtitle · }$T_PAUSES: $paused"
+  text=$(awk -F'\t' -v e="$W_ERROR" -v p="$W_PAUSED" \
+           '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $4, ($1 == "error" ? e : p) }' <<<"$1" \
+         | sed -E 's/[*`#]+//g; s/ +/ /g' | cut -c1-140)
+  click_for "$(head -n 1 <<<"$1" | cut -f3)" "$(head -n 1 <<<"$1" | cut -f2)"
+  if [ -n "${DOORBELL_DRY_RUN:-}" ]; then
+    printf '%s\n' "title=$T_SILENT" "subtitle=$subtitle" "body=$text" "sound=" "group=$SUMMARY_GROUP" \
+      "click_kind=$click_kind" "click=$click" >"$DATA_DIR/dry-run.txt"
+    summary_state="dry run, click: $click_kind"; return 0
+  fi
+  if [ -z "$NOTIFIER" ]; then
+    summary_state="not shown, no terminal-notifier"; return 0
+  fi
+  args=(-title "$T_SILENT" -subtitle "$subtitle" -message "$text" -group "$SUMMARY_GROUP")
+  case "$click_kind" in
+    chat|window) args+=(-execute "$click") ;;
+    app)         args+=(-activate "$VSCODE_BUNDLE") ;;
+  esac
+  if "$NOTIFIER" "${args[@]}" 2>/dev/null; then
+    summary_state="shown via terminal-notifier, click: $click_kind"
+  else
+    summary_state="not shown, terminal-notifier failed with exit $?"
+  fi
+}
+
+if [ "$silent" = 1 ]; then
+  summary_add
+  log "silent: $kind$turn_note, summary of $count: $summary_state"; exit 0
 fi
 
 # Test seam: record what would be shown instead of showing it.
 if [ -n "${DOORBELL_DRY_RUN:-}" ]; then
-  printf '%s\n' "title=$title" "subtitle=$subtitle" "body=$body" "sound=$sound" \
+  printf '%s\n' "title=$title" "subtitle=$subtitle" "body=$body" "sound=$sound" "group=doorbell-$session" \
     "click_kind=$click_kind" "click=$click" >"$DATA_DIR/dry-run.txt"
   log "dry run: $kind$turn_note, name: $named$sound_note"; exit 0
 fi

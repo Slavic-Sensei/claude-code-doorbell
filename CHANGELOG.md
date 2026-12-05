@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0 — 2026-12-05
+
+### Added
+
+- Silent mode, for when you want to hear only what stops Claude. Type `/doorbell:silent` in
+  any chat: approvals, questions, plans and requests from MCP servers ring as always, and
+  finished turns stay quiet. Turns that end with an error, or pause while background work
+  goes on, are listed in one banner without a sound, and a click on it opens the first chat
+  in the list. Silent mode applies to every chat at once until you type
+  `/doorbell:silent off`, and `/doorbell:silent status` tells you whether it is on.
+- `/doorbell:doctor` says when silent mode is on. Its test alert rings anyway.
+- The log marks what silent mode held back with `silent:`.
+
 ## 0.2.0 — 2026-10-20
 
 ### Added

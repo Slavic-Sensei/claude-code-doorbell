@@ -93,15 +93,23 @@ fi
 export CLAUDE_PLUGIN_DATA="${DATA_DIR:-$HOME/.claude/doorbell}"
 LOG_FILE="$CLAUDE_PLUGIN_DATA/doorbell.log"
 
+# Silent mode keeps finished turns quiet, which can look like a fault. The test alert below
+# passes it, so that the check still shows whether alerts work at all.
+if [ -f "$CLAUDE_PLUGIN_DATA/silent" ]; then
+  since=$(/usr/bin/stat -f '%Sm' -t '%Y-%m-%d %H:%M' "$CLAUDE_PLUGIN_DATA/silent" 2>/dev/null)
+  warn "Silent mode is on${since:+ (since $since)}: only prompts that need you ring, and finished turns stay quiet. The test alert below rings anyway."
+  warn "To hear every alert again, type /doorbell:silent off"
+fi
+
 if command -v jq >/dev/null 2>&1; then
   echo
   echo "Sending a test alert with the default sound and English text (your options apply to real alerts)..."
   jq -n --arg cwd "$PWD" '{hook_event_name: "Stop", session_id: "doorbell-doctor", cwd: $cwd,
         last_assistant_message: "Doorbell test: if you heard a sound and can read this, alerts work. A click brings VS Code forward."}' \
-    | bash "$HERE/notify.sh"
+    | DOORBELL_IGNORE_SILENT=1 bash "$HERE/notify.sh"
   # Other sessions write to the same log; read the line of the test session only.
   result=$(grep ' doorbell Stop ' "$LOG_FILE" 2>/dev/null | tail -n 1 \
-           | sed -E 's/^.* (alerted|skipped|muted|ignored)/\1/')
+           | sed -E 's/^.* (alerted|skipped|muted|silent|ignored)/\1/')
   case "$result" in
     alerted*"via none"*)
       fail "No banner could be shown ($result)." ;;

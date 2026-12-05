@@ -11,6 +11,7 @@ From nothing installed to your first ring, and everything you can tune afterward
 - Reference
   - [What rings and what stays quiet](#what-rings-and-what-stays-quiet)
   - [Options](#options)
+  - [Silent mode](#silent-mode)
   - [How a click works](#how-a-click-works)
   - [The log](#the-log)
   - [Troubleshooting](#troubleshooting)
@@ -203,6 +204,8 @@ Doorbell stays quiet on purpose in these cases. The log names most of them.
 | A finished turn takes less than 10 seconds | You have most likely not looked away yet | `skipped: turn took 4s (limit 10s)` |
 | A second or third event arrives for one prompt | You have already been told | `skipped: duplicate` |
 | Claude runs without a chat window (`claude -p`, SDK scripts, cron jobs) | Nobody is waiting at a window | `skipped: headless` |
+| Silent mode is on and a turn finishes | You asked for quiet, and nobody is waiting | `silent: done` |
+| Silent mode is on and a turn ends with an error or pauses | It is listed in the silent-mode banner, which makes no sound | `silent: error, summary of 1: …` |
 | The `mute` option is on | You asked for silence | `muted: done` |
 | You interrupt Claude yourself | Claude Code reports no finished turn | nothing |
 | A subagent finishes inside a turn | Only the main session's turn counts | nothing |
@@ -255,7 +258,8 @@ afplay /System/Library/Sounds/Hero.aiff
 
 An empty field plays the default sound from the table. So does a misspelled name, and
 Doorbell logs the mistake: a typing error must not silence the bell. No value turns a
-single sound off. For silence there is only `mute`, which hides the banner as well.
+single sound off. For fewer rings there is [silent mode](#silent-mode), and for none at all
+the `mute` option, which hides the banners as well.
 
 **Speaking the project name.** With several windows open, `speak` tells you which one is
 calling without looking at the screen: after the sound, a voice says, for example,
@@ -266,6 +270,55 @@ say -v '?'
 ```
 
 With `language` set to `cs`, Doorbell uses the voice Zuzana unless you choose another.
+
+## Silent mode
+
+Silent mode is for a stretch of work in which you want to hear only what stops Claude. Turn
+it on by typing this in any Claude Code chat:
+
+```text
+/doorbell:silent
+```
+
+| Event | In silent mode |
+| --- | --- |
+| Claude asks for permission, asks a question or presents a plan, or an MCP server asks for input | Rings as always |
+| A turn finishes | Nothing: no sound, no banner |
+| An API error stops a turn | Listed in the silent-mode banner, without a sound |
+| A turn ends while agents or workflows it started are still running | Listed in the silent-mode banner, without a sound |
+
+**The silent-mode banner** is one banner for all chats. Its title is **Silent mode**. Below
+it come the number of errors and pauses, for example *Errors: 1 · Paused: 2*, and the
+chats: *web · Fix the login (error), docs (paused), web · Tests (paused)*. Errors come
+first, then pauses, each in alphabetical order. A click opens the first chat in the list.
+
+Each chat is listed once, with how its last turn ended. A chat leaves the list as soon as
+one of its turns ends normally, however short. The banner appears again only when the list
+changes because a chat joins it or a pause turns into an error. A chat that pauses again
+and again does not bring it back, and neither does a chat that leaves. The banner shows the
+list as it is the next time it appears, and it goes away when the list is empty.
+
+The banner needs terminal-notifier, because a banner sent through AppleScript cannot be
+replaced, and the banners would pile up. Without terminal-notifier, Doorbell still keeps the
+list, and `/doorbell:silent off` names the chats in it.
+
+**On, off and status.**
+
+| Command | What it does |
+| --- | --- |
+| `/doorbell:silent` | Turns silent mode on. If it is on already, nothing changes. |
+| `/doorbell:silent off` | Turns silent mode off, removes the silent-mode banner and names the chats that were still in it. |
+| `/doorbell:silent status` | Says whether silent mode is on, since when, and which chats the banner lists. |
+
+Silent mode applies to every chat at once, including chats that are working when you turn
+it on. It stays on after a restart of VS Code and an update of Doorbell. `/doorbell:doctor`
+says when it is on, and its test alert rings anyway. The `mute` option wins: with `mute`
+on, nothing rings and no banner appears, silent mode or not.
+
+Only a command you type turns silent mode on or off: Claude cannot do it by itself. The
+command runs a small script, [silent.sh](../plugins/doorbell/scripts/silent.sh), before
+Claude reads anything, so there is no permission prompt. Claude then passes on what the
+script said.
 
 ## How a click works
 
@@ -328,6 +381,8 @@ send writes no line. Once the log grows past 2,000 lines it trims itself to the 
 | `skipped: turn took Ns (limit Ms)` | The turn took N seconds, less than the `min_done_seconds` of M that this chat uses. |
 | `skipped: duplicate` | Another event of the same prompt had already rung. |
 | `skipped: headless` | A run without a chat window. |
+| `silent: done` | Silent mode is on and the turn finished: no sound, no banner. For a turn that Doorbell could time, `turn took Ns (limit Ms)` follows. |
+| `silent: error, summary of N: …`, `silent: paused, …` | Silent mode is on, and the chat is listed in the silent-mode banner, which now lists N chats. `shown via terminal-notifier` means that the banner appeared again with the new list, `unchanged` that the chat was listed like that already, and `not shown` that terminal-notifier is missing or failed. |
 | `muted: …` | The `mute` option is on. |
 | `ignored: …` | An event Doorbell does not act on, such as the idle reminder, or a permission request already announced as a question or a plan. |
 
@@ -349,6 +404,8 @@ Doorbell heard about the event at all, and what it decided.
 | A click brings VS Code forward, but not the right window (`click: app`) | The project is not open as a folder, or as the first folder of a workspace, in any VS Code window. |
 | A click opens the window, but shows a blank chat | The window switch took longer than the one-second pause. [Open an issue](https://github.com/Slavic-Sensei/claude-code-doorbell/issues) and attach the log lines from that time. |
 | No ring after a short answer | That is `min_done_seconds`. Set it to `0` to hear every turn. |
+| Approvals ring, but finished turns do not, and the log says `silent: done` | Silent mode is on. `/doorbell:silent status` tells you since when, and `/doorbell:silent off` turns it off. |
+| The silent-mode banner lists a chat that has finished since | The banner shows the list as it was when it last appeared. It appears only when a chat joins the list or a pause turns into an error, and it goes away when the list is empty. |
 | A ring after a quick answer, or in spite of the limit you set | Read the turn's line in the log. `turn took Ns (limit Ms)` gives its length and the limit this chat uses, and a turn rings when N is M or more. If M is not the number you set, type `/reload-plugins` in that chat. A line without `turn took` means Doorbell did not see the turn begin, and then it rings. Approvals, questions and errors always ring. |
 | Two rings for one prompt | It should not happen. Open an issue and attach the log lines from that time. |
 
@@ -396,6 +453,10 @@ The rules it follows:
   gave the chat or, if you gave none, the one Claude Code generated.
 - **Nothing is guessed.** A click asks VS Code only for what its own list of windows
   contains.
+- **Silent mode is a file.** `/doorbell:silent` creates the file `silent` in Doorbell's data
+  folder, and `/doorbell:silent off` deletes it. Every hook looks for it, so a change
+  reaches all chats at once. The chats of the silent-mode banner are listed in the file
+  `silent.summary` next to it.
 
 Doorbell tells a headless run and the VS Code extension apart by environment variables
 that Claude Code sets. If an update of the extension changes them, the log shows it:
@@ -458,7 +519,8 @@ the clock: Doorbell cannot see where you are looking. Change the limit with
 **Does it ring on every `/loop` iteration?**
 
 On every iteration that takes longer than `min_done_seconds`, because each one is a turn
-that finishes. Raise the option, or turn on `mute`, if that is too much.
+that finishes. Raise the option, turn on [silent mode](#silent-mode), or turn on `mute`, if
+that is too much.
 
 **Does Doorbell read my code or send anything anywhere?**
 

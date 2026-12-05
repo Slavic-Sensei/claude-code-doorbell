@@ -9,7 +9,7 @@ Only the latest version receives fixes.
 
 ## What Doorbell does on your Mac
 
-Doorbell is two shell scripts.
+Doorbell is three shell scripts.
 
 **`notify.sh`** is the one Claude Code runs as a hook. It:
 
@@ -24,7 +24,8 @@ Doorbell is two shell scripts.
   workspace and on the extension's link to the chat;
 - writes a log and a few small state files to
   `~/.claude/plugins/data/doorbell-slavic-sensei/`, trims the log, and deletes its own
-  state files once they have not changed for three days.
+  state files once they have not changed for three days. While silent mode is on, it also
+  keeps there the list of the chats in the silent-mode banner, with their names.
 
 **`doctor.sh`** runs only through the doctor skill: when you type `/doorbell:doctor`, or
 when you ask Claude to check or test Doorbell. It reads the settings of terminal-notifier
@@ -32,7 +33,14 @@ and sends one test alert through `notify.sh`. If macOS has never been asked whet
 terminal-notifier may show notifications, it also registers the terminal-notifier app with
 macOS and opens it once, so that macOS shows its permission dialog.
 
-Neither script makes a network request. The only permission they need is the macOS consent
+**`silent.sh`** runs only when you type `/doorbell:silent`. It creates or deletes the file
+`silent` in the same folder, which turns silent mode on or off. When silent mode goes off,
+it deletes the list of the silent-mode banner, removes that banner, and tells Claude, in
+that chat, the names of the chats that were still in it. Claude cannot run the command by
+itself: the skill is for manual use only, and the permission it carries covers this one
+script.
+
+None of the scripts makes a network request. The only permission they need is the macOS consent
 to show notifications: for terminal-notifier, or for Script Editor when Doorbell falls back
 to AppleScript.
 
@@ -51,8 +59,11 @@ model or by an MCP server. The scripts treat all of it as data:
   characters removed. It holds no message text, no commands and no chat names.
 - **A banner** never shows the shell command of a permission prompt, only the tool name and
   its description or file name.
-- **The chat's name** goes only into the banner's title, with control characters removed
-  and cut to 60 characters. Only a line that starts as a title line counts, so a name
-  quoted in a message cannot pass for the chat's.
+- **The chat's name** goes only into the banner's title and, while silent mode is on, into
+  the list of the silent-mode banner, with control characters removed and cut to 60
+  characters. Only a line that starts as a title line counts, so a name quoted in a message
+  cannot pass for the chat's.
+- **What you type after `/doorbell:silent`** reaches the script in single quotes, and only
+  `on`, `off` and `status` do anything. Any other word changes nothing.
 
 The tests in [tests/run.sh](tests/run.sh) cover each of these points.

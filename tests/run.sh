@@ -9,6 +9,8 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NOTIFY="$ROOT/plugins/doorbell/scripts/notify.sh"
 DOCTOR="$ROOT/plugins/doorbell/scripts/doctor.sh"
+SILENT_SH="$ROOT/plugins/doorbell/scripts/silent.sh"
+SKILL="$ROOT/plugins/doorbell/skills/silent/SKILL.md"
 WORK=$(mktemp -d)   # left for macOS to clean up, so a failed run can be inspected
 SESSION="11111111-2222-3333-4444-555555555555"
 CODE_CACHE="/Users/x/Library/Application Support/Code/CachedData/abc"
@@ -649,6 +651,187 @@ deliver "$(stop_with '[{"type":"subagent","status":"running"}]')" CLAUDE_PLUGIN_
 expect_eq "a paused turn is not spoken either" "$(calls say)" "0"
 PROJECT="$P/alpha"
 
+# --- silent mode ---------------------------------------------------------------------------
+
+S2="22222222-2222-3333-4444-555555555555"
+S3="33333333-2222-3333-4444-555555555555"
+silence()    { mkdir -p "$DATA"; : >"$DATA/silent"; }   # what /doorbell:silent leaves behind
+listed()     { cut -f1,4 "$DATA/silent.summary" 2>/dev/null | tr '\t\n' ': '; }   # kind:name of each chat
+removed()    { grep -c "^terminal-notifier	-remove	doorbell-silent$" "$DATA/calls.tsv" 2>/dev/null; }
+failure_in() { printf '{"hook_event_name":"StopFailure","session_id":"%s","error":"rate_limit","last_assistant_message":"API Error: Rate limit reached"}' "$1"; }
+paused_in()  { printf '{"hook_event_name":"Stop","session_id":"%s","last_assistant_message":"Started.","background_tasks":[{"type":"subagent","status":"running"}]}' "$1"; }
+done_in()    { printf '{"hook_event_name":"Stop","session_id":"%s","last_assistant_message":"Done."}' "$1"; }
+
+echo "Silent mode"
+new_case; silence
+fire "$(prompt)"; age "$DATA/state/$SESSION.start" 60; fire "$(stop)"
+expect_has "a finished turn stays quiet, and the log names its length" "$(last_turn)" "silent: done, turn took Ns (limit 10s)"
+expect_eq  "  no banner is made for it" "$(state_of "$DATA/dry-run.txt")" "absent"
+fire "$(prompt)"; fire "$(stop)"
+expect_log "  a short one is skipped for being short, as always" "skipped: turn took"
+new_case; silence
+fire "$(notice agent_completed)"
+expect_log "a background session that finished stays quiet too" "silent: done"
+for payload in "$(permission Bash)" "$(question)" \
+               "$(printf '{"hook_event_name":"PreToolUse","session_id":"%s","tool_name":"ExitPlanMode"}' "$SESSION")" \
+               "$(printf '{"hook_event_name":"Elicitation","session_id":"%s","mcp_server_name":"github","message":"Choose"}' "$SESSION")" \
+               "$(notice permission_prompt)" "$(notice quota_auto_resume_stale)"; do
+  new_case; silence
+  fire "$payload"
+  expect_log "what needs you rings as always: $(jq -r '.tool_name // .notification_type // .hook_event_name' <<<"$payload")" "dry run: attention"
+done
+new_case; silence
+fire "$(question)"; age "$DATA/state/$SESSION.attention.last" 6; fire "$(notice permission_prompt)"
+expect_log "  and the late echo of a question is still dropped" "skipped: duplicate"
+
+new_case; silence
+fire "$(permission Bash)" CLAUDE_PLUGIN_OPTION_MUTE=true
+expect_log "mute wins over silent mode" "muted: attention"
+fire "$(failure_in "$SESSION")" CLAUDE_PLUGIN_OPTION_MUTE=true
+expect_eq  "  so under mute an error does not reach the silent-mode banner either" "$(state_of "$DATA/silent.summary")" "absent"
+
+new_case; silence
+deliver "$(stop)"
+expect_eq "delivered in silent mode: a finished turn plays no sound and shows no banner" "$(state_of "$DATA/calls.tsv")" "absent"
+deliver "$(permission Bash)"
+expect_eq "  while an approval sounds as always" "$(grep '^afplay' "$DATA/calls.tsv" | cut -f2)" "/System/Library/Sounds/Funk.aiff"
+
+new_case; silence; age "$DATA/silent" 300000
+fire "$(prompt)"
+expect_eq  "silent mode outlasts the cleanup of old state files" "$(state_of "$DATA/silent")" "present"
+age "$DATA/state/$SESSION.start" 60; fire "$(stop)"
+expect_log "  and still holds" "silent: done"
+
+echo "Silent mode: one banner for errors and pauses"
+new_case; silence
+fire "$(failure_in "$SESSION")"
+expect_log "an error goes into the silent-mode banner" "silent: error, summary of 1: dry run, click: chat"
+expect_eq  "  titled Silent mode" "$(dry title)" "Silent mode"
+expect_eq  "  with the count" "$(dry subtitle)" "Errors: 1"
+expect_eq  "  and the chat" "$(dry body)" "alpha (error)"
+expect_eq  "  without a sound" "$(dry sound)" ""
+expect_eq  "  one banner for all chats" "$(dry group)" "doorbell-silent"
+fire "$(paused_in "$S2")" CLAUDE_PROJECT_DIR="$P/beta"
+expect_eq  "a pause joins it" "$(dry subtitle)" "Errors: 1 · Paused: 1"
+fire "$(failure_in "$S3")" CLAUDE_PROJECT_DIR="$P/My Project"
+expect_eq  "errors come first, then pauses, each in alphabetical order" "$(dry body)" "alpha (error), My Project (error), beta (paused)"
+expect_eq  "  a click opens the first chat in it" "$(target_of "$(dry click)")" "$P/alpha/alpha.code-workspace"
+expect_has "  and its chat" "$(dry click)" "session=$SESSION"
+age "$DATA/state/$S2.paused.last" 30; fire "$(paused_in "$S2")" CLAUDE_PROJECT_DIR="$P/beta"
+expect_log "a chat that pauses again does not bring the banner back" "silent: paused, summary of 3: unchanged"
+fire "$(failure_in "$S2")" CLAUDE_PROJECT_DIR="$P/beta"
+expect_eq  "a pause that turns into an error does" "$(dry body)" "alpha (error), beta (error), My Project (error)"
+fire "$(done_in "$S2")" CLAUDE_PROJECT_DIR="$P/beta"
+expect_eq  "a chat whose turn ends normally leaves the list" "$(listed)" "error:alpha error:My Project "
+expect_eq  "  without bringing the banner back" "$(dry body)" "alpha (error), beta (error), My Project (error)"
+fire "$(prompt)"; fire "$(stop)"
+expect_eq  "  so does a chat whose turn was short" "$(listed)" "error:My Project "
+fire "$(done_in "$S3")" CLAUDE_PROJECT_DIR="$P/My Project"
+expect_eq  "when the last chat leaves, the list goes" "$(state_of "$DATA/silent.summary")" "absent"
+expect_eq  "  and so does the banner" "$(removed)" "1"
+
+new_case; silence
+deliver "$(failure_in "$SESSION")"
+expect_log "a delivered summary" "silent: error, summary of 1: shown via terminal-notifier, click: chat"
+expect_eq  "  makes no sound" "$(calls afplay)" "0"
+expect_eq  "  replaces the one before it" "$(arg_after terminal-notifier -group)" "doorbell-silent"
+expect_eq  "  and a click leads to the chat" "$(target_of "$(arg_after terminal-notifier -execute)")" "$P/alpha/alpha.code-workspace"
+new_case; silence
+deliver "$(failure_in "$SESSION")" STUB_NOTIFIER_EXIT=3
+expect_log "when terminal-notifier fails, the summary is not shown" "summary of 1: not shown, terminal-notifier failed with exit 3"
+expect_eq  "  nor sent through AppleScript, whose banners cannot be replaced" "$(calls osascript)" "0"
+expect_eq  "  but the chat stays listed" "$(listed)" "error:alpha "
+
+new_case; silence
+transcript "$(named Overseer)"
+fire "$(printf '{"hook_event_name":"StopFailure","session_id":"%s","transcript_path":"%s","error":"rate_limit"}' "$SESSION" "$DATA/transcript.jsonl")" CLAUDE_PLUGIN_OPTION_LANGUAGE=cs
+expect_eq  "in Czech, with the chat's name" "$(dry title) | $(dry subtitle) | $(dry body)" "Tichý režim | Chyby: 1 | alpha · Overseer (chyba)"
+expect_not "  the name does not reach the log" "$(cat "$DATA/doorbell.log")" "Overseer"
+
+new_case; silence
+for i in 1 2 3 4 5 6; do fire "$(failure_in "chat-$i")" & done; wait
+expect_eq "six errors at once, from six chats: all six are listed" "$(grep -c . "$DATA/silent.summary")" "6"
+
+echo "Silent mode: the command"
+silent_cmd() { env -i PATH="$STUBS:$PATH" HOME="$WORK/home" DOORBELL_CALLS="$DATA/calls.tsv" /bin/bash "$SILENT_SH" "$DATA" "$@"; }
+new_case
+out=$(silent_cmd ""; echo "exit=$?")
+expect_eq  "/doorbell:silent turns silent mode on" "$(state_of "$DATA/silent")" "present"
+expect_has "  says so" "$out" "Silent mode is on (since "
+expect_has "  and exits 0" "$out" "exit=0"
+age "$DATA/silent" 60
+out=$(silent_cmd on)
+expect_has "a second time it says it was on already" "$out" "already on"
+expect_eq  "  and keeps the time it was turned on" "$(( $(date +%s) - $(/usr/bin/stat -f %m "$DATA/silent") >= 59 ))" "1"
+printf 'error\t%s\t%s\tweb · Fix the login\npaused\t%s\t%s\tdocs\n' "$SESSION" "$P/alpha" "$S2" "$P/beta" >"$DATA/silent.summary"
+out=$(silent_cmd status)
+expect_has "status says it is on" "$out" "Silent mode is on"
+expect_has "  and which chats the banner lists" "$out" "web · Fix the login (error), docs (paused)"
+expect_eq  "  and changes nothing" "$(state_of "$DATA/silent") $(state_of "$DATA/silent.summary")" "present present"
+: >"$DATA/calls.tsv"
+out=$(silent_cmd OFF)
+expect_eq  "'off' turns it off, in capitals too" "$(state_of "$DATA/silent")" "absent"
+expect_has "  says so" "$out" "Silent mode is off"
+expect_has "  names the chats still in the banner" "$out" "Still in the silent-mode banner: web · Fix the login (error), docs (paused)."
+expect_eq  "  deletes their list" "$(state_of "$DATA/silent.summary")" "absent"
+expect_eq  "  and removes the banner" "$(removed)" "1"
+out=$(silent_cmd off; echo "exit=$?")
+expect_has "a second time it says it was off already" "$out" "already off"
+expect_has "status says it is off" "$(silent_cmd status)" "Silent mode is off"
+
+new_case
+out=$(silent_cmd loud)
+expect_has "an unknown word changes nothing" "$out" "nothing changed"
+expect_eq  "  silent mode stays off" "$(state_of "$DATA/silent")" "absent"
+# shellcheck disable=SC2016  # the placeholder itself, as Claude Code would leave it unfilled
+silent_cmd '$ARGUMENTS' >/dev/null
+expect_eq  "  nor does the placeholder, should Claude Code ever leave it unfilled" "$(state_of "$DATA/silent")" "absent"
+silence
+# shellcheck disable=SC2016
+silent_cmd '$ARGUMENTS' >/dev/null
+expect_eq  "  in either direction" "$(state_of "$DATA/silent")" "present"
+
+new_case
+printf 'error\t%s\t\tleft over\n' "$SESSION" >"$DATA/silent.summary"
+silent_cmd "" >/dev/null
+expect_eq "turning it on starts with an empty banner" "$(state_of "$DATA/silent.summary")" "absent"
+
+new_case
+out=$(env -i PATH="$STUBS:$PATH" HOME="$WORK/home" /bin/bash "$SILENT_SH" "" on 2>&1; echo "exit=$?")
+expect_has "without a data folder nothing changes" "$out" "nothing changed"
+expect_has "  and it exits 0" "$out" "exit=0"
+(cd "$DATA" && env -i PATH="$STUBS:$PATH" HOME="$WORK/home" /bin/bash "$SILENT_SH" relative on >/dev/null)
+expect_eq  "  nor with a folder that is not an absolute path" "$(state_of "$DATA/relative")" "absent"
+env -i PATH="$STUBS:$PATH" HOME="$WORK/home" /bin/bash "$SILENT_SH" "$DATA/new" on >/dev/null
+expect_eq  "a data folder that does not exist yet is made" "$(state_of "$DATA/new/silent")" "present"
+out=$(silent_cmd off 2>&1 >/dev/null; echo "exit=$?")
+expect_eq  "nothing on stderr" "$out" "exit=0"
+
+echo "Silent mode: the skill"
+rule=$(sed -n 's/^allowed-tools: Bash(\(.*\) \*)$/\1/p' "$SKILL")
+# shellcheck disable=SC2016  # the backticks are the skill's own syntax, not a command
+skill_cmd=$(sed -n 's/^!`\(.*\)`$/\1/p' "$SKILL")
+case "$skill_cmd" in
+  "$rule "*) pass "the skill runs exactly what its permission covers" ;;
+  *)         flunk "the skill runs exactly what its permission covers" "rule '$rule', command '$skill_cmd'" ;;
+esac
+expect_has "Claude cannot run the skill on its own" "$(cat "$SKILL")" "disable-model-invocation: true"
+expect_has "what the user typed reaches the script in single quotes" "$skill_cmd" "'\$ARGUMENTS'"
+# The skill's command as Claude Code fills it in, for what the user typed after the command.
+# shellcheck disable=SC2016  # the quoted names are Claude Code's placeholders, not variables here
+filled() {
+  local c="$skill_cmd"
+  c=${c//'${CLAUDE_PLUGIN_ROOT}'/$ROOT/plugins/doorbell}
+  c=${c//'${CLAUDE_PLUGIN_DATA}'/$DATA}
+  c=${c//'$ARGUMENTS'/$1}
+  printf '%s' "$c"
+}
+new_case
+env -i PATH="$STUBS:$PATH" HOME="$WORK/home" /bin/bash -c "$(filled '')" >/dev/null
+expect_eq "filled in as Claude Code does: /doorbell:silent turns it on" "$(state_of "$DATA/silent")" "present"
+env -i PATH="$STUBS:$PATH" HOME="$WORK/home" /bin/bash -c "$(filled off)" >/dev/null
+expect_eq "  and /doorbell:silent off turns it off" "$(state_of "$DATA/silent")" "absent"
+
 # --- the setup check -----------------------------------------------------------------------
 
 echo "Doctor"
@@ -674,6 +857,13 @@ expect_has "an old terminal-notifier: WARN" "$out" "WARN  Doorbell is tested wit
 new_case
 out=$(doctor STUB_NOTIFIER_EXIT=3; echo "exit=$?")
 expect_has "banner through AppleScript: said, with a caveat" "$out" "WARN  The banner was sent through Script Editor"
+new_case; silence
+out=$(doctor; echo "exit=$?")
+expect_has "silent mode on: said" "$out" "WARN  Silent mode is on"
+expect_has "  and the test alert rings anyway" "$out" "ok    alerted: done, banner via terminal-notifier"
+expect_has "  exit code 0" "$out" "exit=0"
+new_case
+expect_not "silent mode off: not mentioned" "$(doctor)" "Silent mode"
 
 # -------------------------------------------------------------------------------------------
 
