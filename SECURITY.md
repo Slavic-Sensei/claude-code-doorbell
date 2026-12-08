@@ -25,8 +25,9 @@ Doorbell is three shell scripts.
   workspace and on the extension's link to the chat;
 - writes a log and a few small state files to
   `~/.claude/plugins/data/doorbell-slavic-sensei/`, trims the log, and deletes its own
-  state files once they have not changed for three days. While silent mode is on, it also
-  keeps there the list of the chats in the silent-mode banner, with their names.
+  state files once they have not changed for three days, as well as the file `silent` that
+  version 0.3.0 left there. While silent mode is on, it also keeps there the list of the
+  chats in the silent-mode banner, with their names.
 
 **`doctor.sh`** runs only through the doctor skill: when you type `/doorbell:doctor`, or
 when you ask Claude to check or test Doorbell. It reads the settings of terminal-notifier
@@ -37,11 +38,11 @@ macOS and opens it once, so that macOS shows its permission dialog.
 **`silent.sh`** runs only when you type `/doorbell:silent`, and through `doctor.sh`, which
 asks it whether silent mode is on. It sets Doorbell's Silent mode switch with Claude Code's
 own command, `claude plugin configure`, as the options form does, and reads the switch back
-from the settings file. Where the `claude` command is missing, it creates or deletes the
-file `silent` in the same folder instead. When silent mode goes off, it deletes the list of
-the silent-mode banner, removes that banner, and tells Claude, in that chat, the names of
-the chats that were still in it. Claude cannot run the command by itself: the skill is for
-manual use only, and the permission it carries covers this one script.
+from the settings file. It deletes the file `silent` that version 0.3.0 left in the same
+folder. When silent mode goes off, it deletes the list of the silent-mode banner, removes
+that banner, and tells Claude, in that chat, the names of the chats that were still in it.
+Claude cannot run the command by itself: the skill is for manual use only, and the
+permission it carries covers this one script.
 
 None of the scripts makes a network request. The only permission they need is the macOS consent
 to show notifications: for terminal-notifier, or for Script Editor when Doorbell falls back

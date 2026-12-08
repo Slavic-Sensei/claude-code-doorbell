@@ -20,10 +20,9 @@ export LC_ALL=en_US.UTF-8   # cut, sed and tr must count characters, not bytes
 DATA_DIR="${CLAUDE_PLUGIN_DATA:-$HOME/.claude/doorbell}"
 STATE_DIR="$DATA_DIR/state"
 LOG_FILE="$DATA_DIR/doorbell.log"
-# Silent mode lives next to the state directory, not in it: state files are deleted after two
-# days, and silent mode lasts until the user turns it off. The mark is what /doorbell:silent
-# leaves when it cannot set the switch in the options (scripts/silent.sh).
-SILENT_FILE="$DATA_DIR/silent"
+# The mark with which /doorbell:silent of version 0.3.0 turned silent mode on. It no longer
+# counts, because the options form can neither show nor remove it; the next prompt deletes it.
+OLD_SILENT_MARK="$DATA_DIR/silent"
 SUMMARY_FILE="$DATA_DIR/silent.summary"   # the chats in the silent-mode banner
 SUMMARY_GROUP="doorbell-silent"
 # The options as the form in /plugins saves them, and the plugin's id there, which its data
@@ -53,14 +52,13 @@ if { : >>"$LOG_FILE"; } 2>/dev/null; then exec 2>>"$LOG_FILE"; else exec 2>/dev/
 option() { local name="CLAUDE_PLUGIN_OPTION_$1"; printf '%s' "${!name:-$2}"; }
 is_on() { case "$1" in 1|true|TRUE|True|yes|on) return 0 ;; *) return 1 ;; esac; }
 
-# Silent mode is on when its switch is. Claude Code hands a chat its options when it loads the
-# plugin, so a chat would hear of a change only after /reload-plugins. The switch is therefore
-# read from the settings file, where the form and /doorbell:silent save it, and a change reaches
-# every chat at once. Without a value saved there, the option as handed over counts. So does the
-# mark that /doorbell:silent leaves when it cannot set the switch.
+# Silent mode is on when its switch is, and only then, so that the options form always shows
+# the truth. Claude Code hands a chat its options when it loads the plugin, so a chat would
+# hear of a change only after /reload-plugins. The switch is therefore read from the settings
+# file, where the form and /doorbell:silent save it, and a change reaches every chat at once.
+# Without a value saved there, the option as handed over counts.
 silent_on() {
   local saved
-  [ -f "$SILENT_FILE" ] && return 0
   saved=$(jq -r --arg id "$PLUGIN_ID" '.pluginConfigs[$id].options.silent | if . == null then empty else tostring end' \
           "$SETTINGS_FILE" 2>/dev/null)
   is_on "${saved:-$(option SILENT false)}"
@@ -172,6 +170,7 @@ if [ "$event" = "UserPromptSubmit" ]; then
   fi
   : >"$STATE_DIR/$session.working"
   [ -n "$NOTIFIER" ] && "$NOTIFIER" -remove "doorbell-$session" 2>/dev/null
+  rm -f "$OLD_SILENT_MARK"
   /usr/bin/find "$STATE_DIR" -type f -mtime +2 -delete 2>/dev/null
   /usr/bin/find "$STATE_DIR" -mindepth 1 -type d -name '*.mutex' -mtime +1 -exec rmdir {} + 2>/dev/null
   if [ "$(wc -l <"$LOG_FILE")" -gt 2000 ]; then

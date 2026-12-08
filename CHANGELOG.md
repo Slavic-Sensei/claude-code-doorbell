@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.2 — 2026-12-08
+
+### Fixed
+
+- Silent mode switched off in Doorbell's options could stay on. A mark that
+  `/doorbell:silent` of version 0.3.0 had left still counted, and the options form can
+  neither show nor remove it. Now the switch alone decides, so the form always shows whether
+  silent mode is on, and the mark is deleted.
+
+### Changed
+
+- Where the `claude` command is missing, `/doorbell:silent` and `/doorbell:silent off`
+  change nothing and point you to the switch in Doorbell's options. They no longer leave a
+  mark of their own.
+
 ## 0.3.1 — 2026-12-06
 
 ### Added

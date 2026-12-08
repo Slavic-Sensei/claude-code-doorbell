@@ -325,9 +325,8 @@ Only you turn silent mode on or off: Claude cannot do it by itself. The command 
 script, [silent.sh](../plugins/doorbell/scripts/silent.sh), before Claude reads anything, so
 there is no permission prompt. Claude then passes on what the script said. The script sets
 the switch with Claude Code's own command, `claude plugin configure`. Where that command is
-missing, it leaves a mark in Doorbell's data folder instead, which holds silent mode just the
-same, and `/doorbell:silent off` removes it. A switch turned on in the options can then be
-turned off only there.
+missing, `/doorbell:silent` changes nothing and says so: switch silent mode in the options
+then. Either way, the switch in the options always shows whether silent mode is on.
 
 ## How a click works
 
@@ -464,10 +463,8 @@ The rules it follows:
   contains.
 - **Silent mode is read where it is saved.** Claude Code hands a chat its options when the
   chat loads the plugin. The Silent mode switch is therefore read from Claude Code's settings
-  file each time a chat would ring, so a change reaches all chats at once. Without the
-  `claude` command, `/doorbell:silent` leaves the file `silent` in Doorbell's data folder
-  instead. The chats of the silent-mode banner are listed in the file `silent.summary`
-  there.
+  file each time a chat would ring, so a change reaches all chats at once. The chats of the
+  silent-mode banner are listed in the file `silent.summary` in Doorbell's data folder.
 
 Doorbell tells a headless run and the VS Code extension apart by environment variables
 that Claude Code sets. If an update of the extension changes them, the log shows it:

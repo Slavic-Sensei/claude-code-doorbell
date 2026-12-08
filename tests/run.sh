@@ -669,7 +669,7 @@ S3="33333333-2222-3333-4444-555555555555"
 switch_to()  { mkdir -p "$DATA/config"; jq -n --argjson v "$1" '{pluginConfigs: {"doorbell@slavic-sensei": {options: {silent: $v}}}}' >"$DATA/config/settings.json"; }
 switch_now() { jq -r '.pluginConfigs["doorbell@slavic-sensei"].options.silent' "$DATA/config/settings.json" 2>/dev/null; }
 silence()    { switch_to true; }                        # Silent mode switched on in the options
-mark()       { mkdir -p "$DATA"; : >"$DATA/silent"; }   # what /doorbell:silent leaves without the claude command
+mark()       { mkdir -p "$DATA"; : >"$DATA/silent"; }   # what /doorbell:silent of version 0.3.0 left
 listed()     { cut -f1,4 "$DATA/silent.summary" 2>/dev/null | tr '\t\n' ': '; }   # kind:name of each chat
 removed()    { grep -c "^terminal-notifier	-remove	doorbell-silent$" "$DATA/calls.tsv" 2>/dev/null; }
 failure_in() { printf '{"hook_event_name":"StopFailure","session_id":"%s","error":"rate_limit","last_assistant_message":"API Error: Rate limit reached"}' "$1"; }
@@ -710,11 +710,14 @@ expect_eq "delivered in silent mode: a finished turn plays no sound and shows no
 deliver "$(permission Bash)"
 expect_eq "  while an approval sounds as always" "$(grep '^afplay' "$DATA/calls.tsv" | cut -f2)" "/System/Library/Sounds/Funk.aiff"
 
-new_case; mark; age "$DATA/silent" 300000
+new_case; mark; switch_to false
+fire "$(stop)"
+expect_log "switched off in the options, silent mode is off, whatever version 0.3.0 left" "dry run: done"
+new_case; mark
+fire "$(stop)"
+expect_log "  the mark of version 0.3.0 does not count where no switch is saved either" "dry run: done"
 fire "$(prompt)"
-expect_eq  "the mark that holds silent mode outlasts the cleanup of old state files" "$(state_of "$DATA/silent")" "present"
-age "$DATA/state/$SESSION.start" 60; fire "$(stop)"
-expect_log "  and still holds" "silent: done"
+expect_eq  "  and the next prompt deletes it" "$(state_of "$DATA/silent")" "absent"
 
 new_case
 fire "$(stop)" CLAUDE_PLUGIN_OPTION_SILENT=true
@@ -835,21 +838,19 @@ expect_eq "it switches off what was switched on in the options form" "$(switch_n
 
 new_case
 out=$(silent_cmd "" "$NO_CLAUDE")
-expect_eq  "without the claude command a mark holds silent mode" "$(state_of "$DATA/silent")" "present"
-expect_has "  and the answer says why" "$out" "could not set its switch"
-expect_has "  status tells it apart" "$(silent_cmd status "$NO_CLAUDE")" "through a mark"
-silent_cmd off "$NO_CLAUDE" >/dev/null
-expect_eq  "  'off' removes the mark" "$(state_of "$DATA/silent")" "absent"
+expect_has "without the claude command nothing changes, and the answer points to the options" "$out" "nothing changed. Turn Silent mode on in Doorbell's options instead"
+expect_eq  "  no switch is saved" "$(switch_now)" ""
+expect_eq  "  and no mark is left in its place" "$(state_of "$DATA/silent")" "absent"
 new_case
-silent_cmd "" STUB_CLAUDE_EXIT=1 >/dev/null
-expect_eq  "when the claude command fails, a mark holds it as well" "$(state_of "$DATA/silent")" "present"
+out=$(silent_cmd "" STUB_CLAUDE_EXIT=1)
+expect_has "when the claude command fails, the same" "$out" "nothing changed"
 new_case; switch_to true
 out=$(silent_cmd off "$NO_CLAUDE")
-expect_has "a switch it cannot change: 'off' says where to turn it off" "$out" "Silent mode stays on"
+expect_has "a switch it cannot change: 'off' points to the options" "$out" "Turn Silent mode off in Doorbell's options instead"
 expect_eq  "  and the switch stays on" "$(switch_now)" "true"
 new_case; mark
-silent_cmd off >/dev/null
-expect_eq "the mark of version 0.3.0 goes with 'off'" "$(state_of "$DATA/silent")" "absent"
+silent_cmd status >/dev/null
+expect_eq "a mark left by version 0.3.0 goes whenever the command runs" "$(state_of "$DATA/silent")" "absent"
 
 new_case
 out=$(silent_cmd loud)
@@ -874,8 +875,6 @@ expect_has "without a data folder nothing changes" "$out" "nothing changed"
 expect_has "  and it exits 0" "$out" "exit=0"
 (cd "$DATA" && env -i PATH="$STUBS:$PATH" HOME="$WORK/home" /bin/bash "$SILENT_SH" relative on >/dev/null)
 expect_eq  "  nor with a folder that is not an absolute path" "$(state_of "$DATA/relative")" "absent"
-env -i PATH="$STUBS:$PATH" HOME="$WORK/home" "$NO_CLAUDE" /bin/bash "$SILENT_SH" "$DATA/new" on >/dev/null
-expect_eq  "a data folder that does not exist yet is made for the mark" "$(state_of "$DATA/new/silent")" "present"
 out=$(silent_cmd off 2>&1 >/dev/null; echo "exit=$?")
 expect_eq  "nothing on stderr" "$out" "exit=0"
 

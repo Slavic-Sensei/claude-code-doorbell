@@ -4,7 +4,7 @@
 #          prompts that need the user ring: finished turns stay quiet, and turns that end with
 #          an error or pause are listed in one banner without a sound (see notify.sh).
 #          The switch is the option Silent mode, which this script sets the way the options
-#          form does. Without the claude command it leaves a mark in the data directory instead.
+#          form does, so that the form always shows whether silent mode is on.
 # Inputs:  $1 the plugin's data directory, as the skill /doorbell:silent fills it in.
 #          $2 what the user typed after the command: nothing or on, off, or status.
 #          DOORBELL_CLAUDE, for the tests: the claude command to use.
@@ -18,17 +18,19 @@ exec 2>/dev/null
 data_dir="${1:-}"
 wanted=$(printf '%s' "${2:-}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
 
-# Claude Code fills in the folder. Anything but an absolute path means it did not, and a mark
-# left anywhere else would silence nothing.
+# Claude Code fills in the folder. Anything but an absolute path means it did not, and then
+# the plugin's id, and with it the switch, is not known either.
 case "$data_dir" in
   /*) ;;
   *) echo "Doorbell could not tell where its data folder is, so nothing changed."; exit 0 ;;
 esac
-mark="$data_dir/silent"
 summary="$data_dir/silent.summary"
 settings="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
 id="doorbell@$(basename "$data_dir" | sed 's/^doorbell-//')"   # doorbell-slavic-sensei: doorbell@slavic-sensei
 claude_cmd="${DOORBELL_CLAUDE:-$(command -v claude)}"
+
+# Version 0.3.0 turned silent mode on with a mark in the data folder. It no longer counts.
+rm -f "$data_dir/silent"
 
 # The switch as the settings file holds it: true, false, or nothing when it was never set.
 switch() {
@@ -40,7 +42,7 @@ set_switch() {
   printf '{"silent":"%s"}' "$1" | "$claude_cmd" plugin configure "$id" --values-stdin >/dev/null || return 1
   [ "$(switch)" = "$1" ]
 }
-is_silent() { [ -f "$mark" ] || [ "$(switch)" = "true" ]; }
+is_silent() { [ "$(switch)" = "true" ]; }
 
 # The chats in the silent-mode banner, in one line: "web · Fix the login (error), docs (paused)".
 listed() { awk -F'\t' 'NF { printf "%s%s (%s)", (n++ ? ", " : ""), $4, $1 }' "$summary"; }
@@ -54,46 +56,39 @@ clear_summary() {
 explain() {
   echo "Only prompts that need you ring: approvals, questions, plans and requests from MCP servers. Finished turns stay quiet, and turns that end with an error or pause are listed in one banner without a sound. This holds in every chat until you type /doorbell:silent off or turn off Silent mode in Doorbell's options."
 }
+# Without Claude Code's command the switch cannot be set from here, but the form can set it.
+use_the_form() {
+  echo "Doorbell could not $1 its switch, because the claude command is missing or failed, so nothing changed. Turn Silent mode $2 in Doorbell's options instead: type /plugins and click the gear icon on Doorbell's row, or use /config."
+}
 
 case "$wanted" in
   ""|on)
     if is_silent; then
-      echo "Silent mode was already on, so nothing changed."
-    else
+      echo "Silent mode was already on, so nothing changed."; explain
+    elif set_switch true; then
       clear_summary
-      if set_switch true; then
-        echo "Silent mode is on: its switch in Doorbell's options is on now."
-      else
-        mkdir -p "$data_dir"
-        if ! : >"$mark"; then
-          echo "Silent mode could not be turned on: Doorbell cannot write to $data_dir."; exit 0
-        fi
-        echo "Silent mode is on. Doorbell could not set its switch in the options, because the claude command is missing or failed, so a mark in Doorbell's data folder holds it instead."
-      fi
-    fi
-    explain ;;
+      echo "Silent mode is on: its switch in Doorbell's options is on now."; explain
+    else
+      use_the_form "turn on" on
+    fi ;;
   off)
-    was_on=0; is_silent && was_on=1
-    rm -f "$mark"
-    if [ "$(switch)" = "true" ] && ! set_switch false; then
-      echo "Silent mode stays on: its switch in Doorbell's options is on, and Doorbell could not change it, because the claude command is missing or failed. Turn it off in /plugins, with the gear on Doorbell's row, or in /config."
-      exit 0
+    if ! is_silent; then
+      echo "Silent mode was already off."
+    elif set_switch false; then
+      echo "Silent mode is off: every alert rings again."
+    else
+      use_the_form "turn off" off; exit 0
     fi
-    if [ "$was_on" = 1 ]; then echo "Silent mode is off: every alert rings again."; else echo "Silent mode was already off."; fi
     names=$(listed)
     [ -n "$names" ] && echo "Still in the silent-mode banner: $names."
     clear_summary ;;
   status)
-    if [ "$(switch)" = "true" ]; then
-      echo "Silent mode is on: its switch in Doorbell's options is on."; explain
-    elif [ -f "$mark" ]; then
-      echo "Silent mode is on, through a mark that /doorbell:silent left in Doorbell's data folder."; explain
-    else
-      echo "Silent mode is off: every alert rings."
-    fi
     if is_silent; then
+      echo "Silent mode is on: its switch in Doorbell's options is on."; explain
       names=$(listed)
       if [ -n "$names" ]; then echo "In the silent-mode banner: $names."; else echo "The silent-mode banner is empty."; fi
+    else
+      echo "Silent mode is off: every alert rings."
     fi ;;
   *)
     shown=$(printf '%s' "${2:-}" | tr -cd '[:alnum:] ._-' | cut -c1-30)
