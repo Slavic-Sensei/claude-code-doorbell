@@ -410,12 +410,50 @@ Doorbell heard about the event at all, and what it decided.
 | The log says `banner via osascript` | Doorbell fell back to a plain banner, because terminal-notifier is missing or macOS does not let it notify. Run `/doorbell:doctor`; it names the cause. Banners sent this way come from Script Editor, which needs its own permission in System Settings → Notifications. |
 | The log says `banner via none` | Neither terminal-notifier nor AppleScript could show a banner. Run `/doorbell:doctor`. |
 | A click brings VS Code forward, but not the right window (`click: app`) | The project is not open as a folder, or as the first folder of a workspace, in any VS Code window. |
+| A click does nothing at all, while banners still appear and the log says `click: chat` | macOS refused to start terminal-notifier for the click. See [A click does nothing](#a-click-does-nothing). |
 | A click opens the window, but shows a blank chat | The window switch took longer than the one-second pause. [Open an issue](https://github.com/Slavic-Sensei/claude-code-doorbell/issues) and attach the log lines from that time. |
 | No ring after a short answer | That is `min_done_seconds`. Set it to `0` to hear every turn. |
 | Approvals ring, but finished turns do not, and the log says `silent: done` | Silent mode is on. `/doorbell:silent status` tells you what holds it on. Switch it off in Doorbell's options, or type `/doorbell:silent off`. |
 | The silent-mode banner lists a chat that has finished since | The banner shows the list as it was when it last appeared. It appears only when a chat joins the list or a pause turns into an error, and it goes away when the list is empty. |
 | A ring after a quick answer, or in spite of the limit you set | Read the turn's line in the log. `turn took Ns (limit Ms)` gives its length and the limit this chat uses, and a turn rings when N is M or more. If M is not the number you set, type `/reload-plugins` in that chat. A line without `turn took` means Doorbell did not see the turn begin, and then it rings. Approvals, questions and errors always ring. |
 | Two rings for one prompt | It should not happen. Open an issue and attach the log lines from that time. |
+
+### A click does nothing
+
+A click on a banner starts terminal-notifier once more, and it is this run that brings the
+window and the chat forward. macOS keeps a record of each run and normally drops it when the
+run ends. Now and then it keeps the record of a run that has ended, and from then on it
+refuses to start terminal-notifier for a click. Banners still appear, because Doorbell
+sends them by running terminal-notifier directly, but a click takes you nowhere, not even
+to VS Code. This was seen on macOS 27.2.1.
+
+To check, run this in Terminal while you are not clicking a banner:
+
+```bash
+launchctl list | grep fr.julienxx.oss.terminal-notifier
+```
+
+Normally it prints nothing. A line such as
+`-  0  application.fr.julienxx.oss.terminal-notifier.73562408.73562412` is the stuck record.
+This removes it:
+
+```bash
+launchctl list | awk '/fr\.julienxx\.oss\.terminal-notifier/ { print $3 }' | xargs -n 1 launchctl remove
+```
+
+The next click works again. Nothing is deleted from disk, and macOS makes a new record at
+the next click. Restarting the Mac will probably clear the record too, but that has not been
+tested.
+
+To see that this was the cause, ask the system log for refused clicks. The full path
+matters, because zsh has a `log` command of its own:
+
+```bash
+/usr/bin/log show --last 1h --predicate 'process == "usernoted" AND eventMessage CONTAINS "Foreground launch"'
+```
+
+Each refused click left a line that says
+`Foreground launch of fr.julienxx.oss.terminal-notifier … failed`.
 
 ## How it works
 

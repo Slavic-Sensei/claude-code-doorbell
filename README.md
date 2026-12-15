@@ -244,6 +244,7 @@ Start with `/doorbell:doctor`. It names what is wrong and how to fix it.
 | Banners of several chats pile up | In System Settings → Notifications → terminal-notifier, set Notification grouping to **By Application**. macOS then keeps them in one stack. |
 | The title shows **Claude · project**, not the chat's name | The chat has no name yet. Claude Code names a new chat soon after your first prompt, or you name it yourself with `/rename`. |
 | A click does nothing or only shows VS Code | terminal-notifier is missing, or Doorbell could not tell which window holds the project. Run `/doorbell:doctor`. |
+| A click does nothing at all, though the log says `click: chat` | macOS refused to start terminal-notifier for the click. The [guide](docs/GUIDE.md#a-click-does-nothing) shows how to check and clear it. |
 | No ring after a short answer | Turns shorter than `min_done_seconds` stay silent on purpose. Lower it, or set it to `0` to hear every turn. |
 | Approvals ring, but finished turns do not | Silent mode is on. `/doorbell:silent status` tells you. Switch it off in Doorbell's options, or type `/doorbell:silent off`. |
 | It rings while you are looking at the chat | Doorbell cannot tell where you are looking. It skips only turns shorter than `min_done_seconds`, so raise that number for fewer rings, or turn on [silent mode](#silent-mode). The time limit never silences approvals, questions or errors. |
