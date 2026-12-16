@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.3 — 2026-12-16
+
+### Added
+
+- `/doorbell:doctor` finds a stuck record of terminal-notifier in macOS. While it is there,
+  banners still appear and ring, but a click on one does nothing. The check names the
+  command that removes the record; it does not remove it itself.
+
 ## 0.3.2 — 2026-12-08
 
 ### Fixed

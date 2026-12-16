@@ -50,6 +50,21 @@ else
   case "$version" in
     [012].*) warn "Doorbell is tested with terminal-notifier 3; this is an older one. Update it: brew upgrade terminal-notifier" ;;
   esac
+  # A click on a banner starts terminal-notifier again through launchd, which keeps a record
+  # of each run and drops it when the run ends. A record left behind by an ended run, one
+  # without a process id, makes macOS refuse that start: banners still appear and ring, but a
+  # click does nothing (seen on macOS 27.2.1). Checked before the permission prompt below,
+  # which starts the app through launchd itself. The record is named, not removed.
+  stuck=$(launchctl list 2>/dev/null \
+          | awk '$1 == "-" && $3 ~ /^application\.fr\.julienxx\.oss\.terminal-notifier\./ { print $3 }')
+  if [ -n "$stuck" ]; then
+    fail "macOS keeps a stuck record of terminal-notifier, so a click on a banner does nothing."
+    while IFS= read -r label; do
+      warn "Remove it in Terminal: launchctl remove $label"
+    done <<<"$stuck"
+  else
+    ok "macOS keeps no stuck record of terminal-notifier that would block clicks"
+  fi
   diagnosis=$("$NOTIFIER" -diagnose 2>&1)
   value_of() { printf '%s\n' "$diagnosis" | sed -n "s/^ *$1  *//p" | head -n 1; }
   case "$(value_of authorization)" in

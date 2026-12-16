@@ -115,6 +115,7 @@ Doorbell check
   ok    sound Glass found
   ok    sound Basso found
   ok    terminal-notifier found (version 3.1.0)
+  ok    macOS keeps no stuck record of terminal-notifier that would block clicks
   ok    terminal-notifier may show notifications
   ok    banners stay on screen until dismissed
   ok    VS Code window list found (a click on a banner can pick the right window)
@@ -427,7 +428,15 @@ refuses to start terminal-notifier for a click. Banners still appear, because Do
 sends them by running terminal-notifier directly, but a click takes you nowhere, not even
 to VS Code. This was seen on macOS 27.2.1.
 
-To check, run this in Terminal while you are not clicking a banner:
+`/doorbell:doctor` checks for it, from version 0.3.3. It then reports the record and the
+command that removes it:
+
+```text
+  FAIL  macOS keeps a stuck record of terminal-notifier, so a click on a banner does nothing.
+  WARN  Remove it in Terminal: launchctl remove application.fr.julienxx.oss.terminal-notifier.73562408.73562412
+```
+
+To check by hand, run this in Terminal while you are not clicking a banner:
 
 ```bash
 launchctl list | grep fr.julienxx.oss.terminal-notifier

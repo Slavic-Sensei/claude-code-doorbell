@@ -30,8 +30,10 @@ Doorbell is three shell scripts.
   chats in the silent-mode banner, with their names.
 
 **`doctor.sh`** runs only through the doctor skill: when you type `/doorbell:doctor`, or
-when you ask Claude to check or test Doorbell. It reads the settings of terminal-notifier
-and sends one test alert through `notify.sh`. If macOS has never been asked whether
+when you ask Claude to check or test Doorbell. It reads the settings of terminal-notifier,
+looks through the list that `launchctl list` prints for a stuck record of terminal-notifier,
+and sends one test alert through `notify.sh`. It does not remove such a record: it shows
+the command that does. If macOS has never been asked whether
 terminal-notifier may show notifications, it also registers the terminal-notifier app with
 macOS and opens it once, so that macOS shows its permission dialog.
 

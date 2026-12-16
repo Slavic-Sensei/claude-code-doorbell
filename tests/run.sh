@@ -38,6 +38,12 @@ case "$name" in
     esac
     exit "${STUB_NOTIFIER_EXIT:-0}" ;;
   osascript) exit "${STUB_OSASCRIPT_EXIT:-0}" ;;
+  launchctl) # list: launchd's records, one per line: process id (- when none), status, label.
+             # Another app's leftover is always there: it must not count.
+    if [ "${1:-}" = list ]; then
+      printf 'PID\tStatus\tLabel\n-\t0\tapplication.com.example.other.1.2\n'
+      [ -n "${STUB_LAUNCHD:-}" ] && printf '%s\n' "$STUB_LAUNCHD"
+    fi ;;
   say)       if [ "${1:-}" = "-v" ] && [ -n "${STUB_BAD_VOICE:-}" ]; then exit 1; fi ;;
   claude)    # plugin configure ID --values-stdin: saves the options as Claude Code does
     [ -n "${STUB_CLAUDE_EXIT:-}" ] && exit "$STUB_CLAUDE_EXIT"
@@ -52,7 +58,7 @@ esac
 exit 0
 EOF
 chmod +x "$STUBS/stub"
-for tool in terminal-notifier afplay osascript say open claude; do ln -s stub "$STUBS/$tool"; done
+for tool in terminal-notifier afplay osascript say open claude launchctl; do ln -s stub "$STUBS/$tool"; done
 
 # --- fixture: projects and the window list VS Code would keep for them ---------------------
 
@@ -910,6 +916,7 @@ new_case
 out=$(doctor; echo "exit=$?")
 expect_has "all well: permission" "$out" "ok    terminal-notifier may show notifications"
 expect_has "  alert style" "$out" "ok    banners stay on screen until dismissed"
+expect_has "  no stuck record of terminal-notifier" "$out" "ok    macOS keeps no stuck record of terminal-notifier"
 expect_has "  the test alert" "$out" "ok    alerted: done, banner via terminal-notifier"
 expect_has "  exit code 0" "$out" "exit=0"
 new_case
@@ -919,6 +926,17 @@ expect_has "  exit code 1" "$out" "exit=1"
 new_case
 out=$(doctor STUB_AUTH="not requested yet"; echo "exit=$?")
 expect_has "permission never asked: WARN" "$out" "WARN  macOS has not been asked yet"
+new_case
+TN_RECORD="application.fr.julienxx.oss.terminal-notifier.73562408.73562412"
+out=$(doctor STUB_LAUNCHD="-"$'\t'"0"$'\t'"$TN_RECORD"; echo "exit=$?")
+expect_has "a stuck record of terminal-notifier: FAIL" "$out" "FAIL  macOS keeps a stuck record of terminal-notifier"
+expect_has "  with the command that removes it" "$out" "WARN  Remove it in Terminal: launchctl remove $TN_RECORD"
+expect_has "  exit code 1" "$out" "exit=1"
+expect_not "  and the check removes nothing itself" "$(cat "$DATA/calls.tsv")" "launchctl"$'\t'"remove"
+new_case
+out=$(doctor STUB_LAUNCHD="4242"$'\t'"0"$'\t'"$TN_RECORD"; echo "exit=$?")
+expect_has "a click being handled right now: not stuck" "$out" "ok    macOS keeps no stuck record of terminal-notifier"
+expect_has "  exit code 0" "$out" "exit=0"
 new_case
 out=$(doctor STUB_STYLE=none; echo "exit=$?")
 expect_has "alert style None: WARN" "$out" "WARN  Its alert style is None"
