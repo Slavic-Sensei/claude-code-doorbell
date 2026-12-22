@@ -6,6 +6,7 @@
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 VSCODE_STATE="$HOME/Library/Application Support/Code/User/globalStorage/storage.json"
+T3_ENVIRONMENT="${T3CODE_HOME:-$HOME/.t3}/userdata/environment-id"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 failures=0
@@ -93,7 +94,17 @@ else
   esac
 fi
 
-if [ -r "$VSCODE_STATE" ]; then
+# The check runs inside a chat, so it can look at the app that chat lives in.
+lands="A click brings VS Code forward."
+if [ "${CLAUDE_CODE_ENTRYPOINT:-}" = "t3-code" ]; then
+  if [ -s "$T3_ENVIRONMENT" ] && [ -n "${T3CODE_THREAD_ID:-}" ]; then
+    ok "T3 Code named this chat's thread (a click on a banner opens it)"
+    lands="A click opens this chat in T3 Code."
+  else
+    warn "T3 Code did not name this chat's thread: a click brings T3 Code forward but cannot open the chat."
+    lands="A click brings T3 Code forward."
+  fi
+elif [ -r "$VSCODE_STATE" ]; then
   ok "VS Code window list found (a click on a banner can pick the right window)"
 else
   warn "VS Code's window list was not found: a click brings VS Code forward but cannot pick the window."
@@ -121,8 +132,8 @@ fi
 if command -v jq >/dev/null 2>&1; then
   echo
   echo "Sending a test alert with the default sound and English text (your options apply to real alerts)..."
-  jq -n --arg cwd "$PWD" '{hook_event_name: "Stop", session_id: "doorbell-doctor", cwd: $cwd,
-        last_assistant_message: "Doorbell test: if you heard a sound and can read this, alerts work. A click brings VS Code forward."}' \
+  jq -n --arg cwd "$PWD" --arg lands "$lands" '{hook_event_name: "Stop", session_id: "doorbell-doctor", cwd: $cwd,
+        last_assistant_message: ("Doorbell test: if you heard a sound and can read this, alerts work. " + $lands)}' \
     | DOORBELL_IGNORE_SILENT=1 bash "$HERE/notify.sh"
   # Other sessions write to the same log; read the line of the test session only.
   result=$(grep ' doorbell Stop ' "$LOG_FILE" 2>/dev/null | tail -n 1 \

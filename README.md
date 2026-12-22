@@ -4,8 +4,8 @@
 
 **Claude Code rings when it needs you.**
 
-Doorbell plays a sound and shows a clickable macOS banner when Claude Code in VS Code needs
-your approval, asks a question or finishes a turn.<br>
+Doorbell plays a sound and shows a clickable macOS banner when Claude Code in VS Code or
+T3 Code needs your approval, asks a question or finishes a turn.<br>
 One click takes you to the right window and the right chat.
 
 [![CI](https://github.com/Slavic-Sensei/claude-code-doorbell/actions/workflows/ci.yml/badge.svg)](https://github.com/Slavic-Sensei/claude-code-doorbell/actions/workflows/ci.yml)
@@ -47,7 +47,8 @@ is the one you gave it or, if you gave none, the one Claude Code generated. A ch
 name yet shows **Claude · web**.
 
 - **A click takes you there.** The VS Code window of that project comes forward and shows
-  that chat.
+  that chat. If the chat runs in [T3 Code](https://github.com/pingdotgg/t3code), T3 Code
+  comes forward and shows it.
 - **One ring per prompt.** Claude Code can raise up to three events for a single prompt.
   Doorbell rings once.
 - **A pause is not the end.** When a turn ends while agents or workflows it started are
@@ -70,8 +71,8 @@ name yet shows **Claude · web**.
 
 ## Quick start
 
-You need a Mac, VS Code with the Claude Code extension, and `jq`. Run `jq --version` to
-check; if the command is not found, run `brew install jq`.
+You need a Mac, VS Code with the Claude Code extension or T3 Code, and `jq`. Run
+`jq --version` to check; if the command is not found, run `brew install jq`.
 [Requirements](#requirements) has the details.
 
 **1. Install terminal-notifier** with [Homebrew](https://brew.sh). It is what makes a
@@ -92,6 +93,8 @@ If you have the `claude` command-line tool, two commands do the same:
 claude plugin marketplace add Slavic-Sensei/claude-code-doorbell
 claude plugin install doorbell@slavic-sensei
 ```
+
+Either way, Doorbell then rings for chats in VS Code and in T3 Code.
 
 A chat that was open before the install loads the plugin when you type `/reload-plugins`
 in it.
@@ -167,7 +170,12 @@ extension's own link to the chat, which shows it whether it lives in an editor t
 the side bar.
 
 Doorbell does not guess a window. If the project is not in VS Code's list, a click only
-brings VS Code forward. The [guide](docs/GUIDE.md#how-a-click-works) has the details.
+brings VS Code forward.
+
+T3 Code needs one step: it has a link for each of its threads, `t3code://threads/…`, and
+comes forward by itself when Doorbell opens it.
+
+The [guide](docs/GUIDE.md#how-a-click-works) has the details.
 
 ## Requirements
 
@@ -175,6 +183,8 @@ brings VS Code forward. The [guide](docs/GUIDE.md#how-a-click-works) has the det
   macOS are untested.
 - **VS Code with the Claude Code extension.** Tested with VS Code 1.140 and extension
   version 2.1.292. Older versions of either are untested.
+- **Or T3 Code for macOS.** Tested with T3 Code (Beta) 0.1.17. Older versions are
+  untested.
 - **`jq`.** Recent versions of macOS include it. Check with `jq --version`; if it is
   missing, run `brew install jq`.
 - **[terminal-notifier](https://github.com/julienXX/terminal-notifier) 3 (recommended).**
@@ -185,11 +195,15 @@ brings VS Code forward. The [guide](docs/GUIDE.md#how-a-click-works) has the det
 ## Limitations
 
 - **macOS only.** Linux and Windows are not yet supported (WIP).
-- **Clicking a banner works only with Visual Studio Code itself,** with the project open
-  in one of its windows. Cursor, VS Code Insiders and other forks are untested, as is
-  Claude Code in a plain terminal. Expect the sound and a plain banner there.
+- **Clicking a banner works only with T3 Code and with Visual Studio Code itself,** there
+  with the project open in one of its windows. Cursor, VS Code Insiders and other forks are
+  untested, as is Claude Code in a plain terminal. Expect the sound and a plain banner
+  there.
 - **In a workspace with several folders,** a click finds the window when the chat runs in
   the workspace's first folder, which is where the extension starts it.
+- **The link to a T3 Code chat may change.** T3 Code is a beta, and Doorbell uses a link
+  that its code supports but its documentation does not describe. If an update changes it,
+  Doorbell still rings, but a click may no longer reach the chat.
 - **Remote sessions do not ring.** With SSH, WSL or a Dev Container the hooks run on the
   remote machine, not on your Mac.
 - **Doorbell does not know what you are looking at.** It rings even when the chat that
@@ -204,7 +218,7 @@ brings VS Code forward. The [guide](docs/GUIDE.md#how-a-click-works) has the det
 
 ## Privacy and security
 
-Doorbell is about 800 lines of shell in three scripts, short enough to read before you
+Doorbell is about 850 lines of shell in three scripts, short enough to read before you
 install: [notify.sh](plugins/doorbell/scripts/notify.sh), which Claude Code runs as a hook,
 [doctor.sh](plugins/doorbell/scripts/doctor.sh), the setup check, and
 [silent.sh](plugins/doorbell/scripts/silent.sh), which turns silent mode on and off.
@@ -227,7 +241,10 @@ install: [notify.sh](plugins/doorbell/scripts/notify.sh), which Claude Code runs
 - **While silent mode is on,** a file in Doorbell's data folder lists the chats in the
   silent-mode banner, with their names. Turning silent mode off deletes it.
 - **A click asks VS Code only for** a folder or workspace that was open in VS Code when
-  the alert was sent, and for the chat that rang.
+  the alert was sent, and for the chat that rang. It asks T3 Code only for the chat that
+  rang.
+- **To build the link to a T3 Code chat,** Doorbell reads the id that T3 Code gave your Mac
+  from `~/.t3/userdata/environment-id`.
 
 [SECURITY.md](SECURITY.md) says what the scripts read, write and run, and how to report a
 vulnerability.
@@ -244,6 +261,7 @@ Start with `/doorbell:doctor`. It names what is wrong and how to fix it.
 | Banners of several chats pile up | In System Settings → Notifications → terminal-notifier, set Notification grouping to **By Application**. macOS then keeps them in one stack. |
 | The title shows **Claude · project**, not the chat's name | The chat has no name yet. Claude Code names a new chat soon after your first prompt, or you name it yourself with `/rename`. |
 | A click does nothing or only shows VS Code | terminal-notifier is missing, or Doorbell could not tell which window holds the project. Run `/doorbell:doctor`. |
+| A click shows T3 Code, but not the chat | Doorbell could not tell which chat it was. Run `/doorbell:doctor` in that chat. |
 | A click does nothing at all, though the log says `click: chat` | macOS refused to start terminal-notifier for the click. Run `/doorbell:doctor`: it names the stuck record and the command that removes it. The [guide](docs/GUIDE.md#a-click-does-nothing) has the details. |
 | No ring after a short answer | Turns shorter than `min_done_seconds` stay silent on purpose. Lower it, or set it to `0` to hear every turn. |
 | Approvals ring, but finished turns do not | Silent mode is on. `/doorbell:silent status` tells you. Switch it off in Doorbell's options, or type `/doorbell:silent off`. |

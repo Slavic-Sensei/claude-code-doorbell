@@ -26,7 +26,8 @@ You need:
 - **A Mac.** Doorbell uses the sounds and notifications of macOS. It is tested on macOS 27
   on Apple Silicon.
 - **VS Code with the Claude Code extension.** Doorbell is tested with VS Code 1.140 and
-  extension version 2.1.292.
+  extension version 2.1.292. Chats in [T3 Code](https://github.com/pingdotgg/t3code) ring
+  too, tested with T3 Code (Beta) 0.1.17.
 - **`jq`**, a small tool for reading JSON. Recent versions of macOS include it. Check that
   it is there:
 
@@ -130,6 +131,10 @@ You should hear the Glass sound and see a banner titled **Claude · your-project
 banner belongs to no chat, so its title names none (`name: no`) and a click on it only
 brings the window forward.
 
+In T3 Code the line about the window list reads
+`T3 Code named this chat's thread (a click on a banner opens it)` instead, the result says
+`click: chat`, and a click on the test banner opens the chat you ran the check in.
+
 **The first time, expect a warning.** macOS has never been asked whether terminal-notifier
 may show notifications, so the check says:
 
@@ -168,7 +173,7 @@ the apps that Focus allows. The sound plays in any case.
    **Claude · your-project**.
 4. Click the banner. The VS Code window of that project comes forward and the chat opens.
    The first time, VS Code may ask whether the extension is allowed to open such links.
-   Choose **Open**.
+   Choose **Open**. For a chat in T3 Code, T3 Code comes forward with that chat.
 
 To hear the sound for a prompt, ask Claude for something that needs your approval. For example:
 *Create a file called hello.txt with the text hi.* If your permission mode asks before
@@ -331,7 +336,7 @@ then. Either way, the switch in the options always shows whether silent mode is 
 
 ## How a click works
 
-A click on a banner does two things, one second apart.
+For a chat in VS Code, a click on a banner does two things, one second apart.
 
 **First it brings the right window forward.** VS Code does this only when it is asked to
 open exactly what a window already holds: a folder, or a `.code-workspace` file. Doorbell
@@ -354,14 +359,21 @@ a folder or workspace that was in the list when the alert was sent. A workspace 
 merely sits in a folder is never opened. If you have closed the window since, a click on
 an old banner opens it again.
 
+**In T3 Code one step is enough.** T3 Code calls a chat a thread and has a link for each,
+`t3code://threads/<environment>/<thread>`. It comes forward by itself when such a link is
+opened. T3 Code gives the thread's id to every Claude Code process it starts, in the
+variable `T3CODE_THREAD_ID`. The environment is your Mac, and T3 Code keeps its id in
+`~/.t3/userdata/environment-id`. When either id is missing, a click only brings T3 Code
+forward.
+
 Each alert in the log says what a click will do:
 
 | `click:` | Meaning |
 | --- | --- |
-| `chat` | The window comes forward, then the chat opens. |
+| `chat` | The window comes forward, then the chat opens. In T3 Code, both happen at once. |
 | `window` | The window comes forward. There was no session to link to. |
-| `app` | VS Code comes forward. No window could be identified. |
-| `none` | A plain banner: no terminal-notifier, or not VS Code. |
+| `app` | VS Code or T3 Code comes forward. No window, or no thread, could be identified. |
+| `none` | A plain banner: no terminal-notifier, or neither VS Code nor T3 Code. |
 
 ## The log
 
@@ -411,6 +423,8 @@ Doorbell heard about the event at all, and what it decided.
 | The log says `banner via osascript` | Doorbell fell back to a plain banner, because terminal-notifier is missing or macOS does not let it notify. Run `/doorbell:doctor`; it names the cause. Banners sent this way come from Script Editor, which needs its own permission in System Settings → Notifications. |
 | The log says `banner via none` | Neither terminal-notifier nor AppleScript could show a banner. Run `/doorbell:doctor`. |
 | A click brings VS Code forward, but not the right window (`click: app`) | The project is not open as a folder, or as the first folder of a workspace, in any VS Code window. |
+| A click brings T3 Code forward, but not the chat (`click: app`) | One of the two ids in the link to the chat is missing. Run `/doorbell:doctor` in that chat. |
+| A click brings T3 Code forward, but not the chat, and the log says `click: chat` | An update of T3 Code may have changed the link. [Open an issue](https://github.com/Slavic-Sensei/claude-code-doorbell/issues) with your version of T3 Code. |
 | A click does nothing at all, while banners still appear and the log says `click: chat` | macOS refused to start terminal-notifier for the click. See [A click does nothing](#a-click-does-nothing). |
 | A click opens the window, but shows a blank chat | The window switch took longer than the one-second pause. [Open an issue](https://github.com/Slavic-Sensei/claude-code-doorbell/issues) and attach the log lines from that time. |
 | No ring after a short answer | That is `min_done_seconds`. Set it to `0` to hear every turn. |
@@ -426,7 +440,7 @@ window and the chat forward. macOS keeps a record of each run and normally drops
 run ends. Now and then it keeps the record of a run that has ended, and from then on it
 refuses to start terminal-notifier for a click. Banners still appear, because Doorbell
 sends them by running terminal-notifier directly, but a click takes you nowhere, not even
-to VS Code. This was seen on macOS 27.2.1.
+to VS Code or T3 Code. This was seen on macOS 27.2.1.
 
 `/doorbell:doctor` checks for it, from version 0.3.3. It then reports the record and the
 command that removes it:
@@ -507,15 +521,15 @@ The rules it follows:
   the end, about the last 8 MB. Like the extension's list of chats, it takes the name you
   gave the chat or, if you gave none, the one Claude Code generated.
 - **Nothing is guessed.** A click asks VS Code only for what its own list of windows
-  contains.
+  contains, and T3 Code only for the thread the chat runs in.
 - **Silent mode is read where it is saved.** Claude Code hands a chat its options when the
   chat loads the plugin. The Silent mode switch is therefore read from Claude Code's settings
   file each time a chat would ring, so a change reaches all chats at once. The chats of the
   silent-mode banner are listed in the file `silent.summary` in Doorbell's data folder.
 
-Doorbell tells a headless run and the VS Code extension apart by environment variables
-that Claude Code sets. If an update of the extension changes them, the log shows it:
-alerts end with `click: none`.
+Doorbell tells a headless run, the VS Code extension and T3 Code apart by the environment
+variable `CLAUDE_CODE_ENTRYPOINT`. If an update of the extension or of T3 Code changes it,
+the log shows it: alerts end with `click: none`.
 
 ## Update and uninstall
 
@@ -548,6 +562,12 @@ data. terminal-notifier stays. If nothing else uses it, remove it with
 
 None of these is tested. Expect the sound and a plain banner, without the click, and
 please report what you see.
+
+**Does it work in T3 Code?**
+
+Yes, from version 0.3.4 with the click. Doorbell rings for every chat that runs Claude Code
+there, and a click opens that chat. T3 Code also runs other agents. Those do not ring,
+because Doorbell is a plugin of Claude Code.
 
 **Does it work over SSH, in WSL or in a Dev Container?**
 

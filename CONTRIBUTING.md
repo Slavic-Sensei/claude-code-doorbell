@@ -4,11 +4,11 @@ Bug reports, fixes and translations are welcome.
 
 ## Scope
 
-Doorbell does one thing: it tells you, on a Mac, that a Claude Code session in VS Code
-needs you or has finished. Changes that make this more reliable are in scope. Linux and
-Windows are not yet supported (WIP): open an issue before you start on either, so that the
-work is not done twice. Support for other editors is out of scope for now. If you need it,
-open an issue to discuss it before writing code.
+Doorbell does one thing: it tells you, on a Mac, that a Claude Code session in VS Code or
+T3 Code needs you or has finished. Changes that make this more reliable are in scope. Linux
+and Windows are not yet supported (WIP): open an issue before you start on either, so that
+the work is not done twice. Support for other editors and apps is out of scope for now. If
+you need it, open an issue to discuss it before writing code.
 
 ## Report a bug
 
@@ -17,8 +17,8 @@ Open an issue with the **Bug report** form and include:
 - the output of `/doorbell:doctor`,
 - the lines of `~/.claude/plugins/data/doorbell-slavic-sensei/doorbell.log` from the time
   of the problem (the log holds no message text and no commands),
-- your versions of macOS and chip (Apple Silicon or Intel), VS Code, the Claude Code
-  extension, terminal-notifier and Doorbell.
+- your versions of macOS and chip (Apple Silicon or Intel), VS Code and the Claude Code
+  extension or T3 Code, terminal-notifier and Doorbell.
 
 For a security problem, see [SECURITY.md](SECURITY.md) instead.
 
@@ -55,7 +55,7 @@ The plugin is then loaded in place. After an edit, type `/reload-plugins` in the
   macOS. `jq` is the only other dependency.
 - **No message text and no commands in the log.** Names of events, tools and projects only.
 - **Nothing is opened on a guess.** A click may only ask VS Code for what it already has
-  open.
+  open, and T3 Code for the chat that rang.
 - **When in doubt, ring.** A second ring is better than a missed one.
 - **A test for every change in behavior.** `tests/run.sh` has a case for each of the
   behavior rules above.

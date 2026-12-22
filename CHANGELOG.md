@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.4 — 2026-12-22
+
+### Added
+
+- A click on a banner from a chat in T3 Code opens T3 Code and that chat. Until now such a
+  banner rang but led nowhere. When Doorbell cannot tell which chat it was, a click brings
+  T3 Code forward.
+- `/doorbell:doctor`, run in T3 Code, says whether a click can open the chat.
+
+### Changed
+
+- The silent-mode banner remembers for each chat whether it runs in VS Code or in T3 Code, so
+  a click opens the first chat in the right app.
+
 ## 0.3.3 — 2026-12-16
 
 ### Added

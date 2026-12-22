@@ -113,6 +113,12 @@ jq -n --arg p "$P" '{windowsState: {
          | {workspaceIdentifier: {id: ., configURIPath: ("file://" + $p + "/" + . + ".code-workspace")}}])}}' >"$STATE_FILE"
 PROJECT="$P/alpha"
 
+# T3 Code: the id it gave this Mac, and the thread a chat runs in.
+T3_ENV="99999999-2222-3333-4444-555555555555"
+T3_THREAD="88888888-2222-3333-4444-555555555555"
+T3_LINK="t3code://threads/$T3_ENV/$T3_THREAD"
+mkdir -p "$WORK/home/.t3/userdata"; printf '%s' "$T3_ENV" >"$WORK/home/.t3/userdata/environment-id"
+
 # --- helpers -------------------------------------------------------------------------------
 
 # Each case has a data directory named as Claude Code names Doorbell's, and a settings folder
@@ -597,6 +603,25 @@ new_case
 fire "$(stop)" CLAUDE_CODE_ENTRYPOINT=cli
 expect_eq "terminal session: plain banner" "$(dry click_kind)" "none"
 
+new_case
+fire "$(stop)" CLAUDE_CODE_ENTRYPOINT=t3-code T3CODE_THREAD_ID="$T3_THREAD"
+expect_eq "T3 Code: a click opens the chat's thread" "$(dry click)" "/usr/bin/open -b com.t3tools.t3code '$T3_LINK'"
+expect_eq "  and the log will call it a chat" "$(dry click_kind)" "chat"
+new_case
+fire "$(stop)" CLAUDE_CODE_ENTRYPOINT=t3-code T3CODE_THREAD_ID="$T3_THREAD" T3CODE_HOME="$WORK/no-t3"
+expect_eq "  without the id of this Mac: only bring T3 Code forward" "$(dry click_kind) $(dry click)" "app "
+new_case
+fire "$(stop)" CLAUDE_CODE_ENTRYPOINT=t3-code
+expect_eq "  without the thread's id: the same" "$(dry click_kind) $(dry click)" "app "
+new_case
+fire "$(stop)" CLAUDE_CODE_ENTRYPOINT=t3-code T3CODE_THREAD_ID="mcp:1'; touch $WORK/pwned; '/x"
+bash -c "$(dry click | sed 's|^/usr/bin/open|printf %s\\\\n|')" >"$DATA/ran.txt" 2>&1
+expect_eq "  an odd thread id stays one harmless word" "$(tail -n 1 "$DATA/ran.txt") $(state_of "$WORK/pwned")" \
+  "t3code://threads/$T3_ENV/$(jq -rn --arg t "mcp:1'; touch $WORK/pwned; '/x" '$t | @uri') absent"
+new_case
+fire "$(stop)" T3CODE_THREAD_ID="$T3_THREAD"
+expect_has "a chat in VS Code is not taken for one in T3 Code" "$(dry click)" "vscode://anthropic.claude-code/open?session=$SESSION"
+
 # --- what is handed to the macOS tools -----------------------------------------------------
 
 echo "Delivery"
@@ -631,6 +656,14 @@ deliver "$(stop)"
 expect_eq "unknown window: the banner brings VS Code forward" "$(arg_after terminal-notifier -activate)" "com.microsoft.VSCode"
 expect_eq "  and carries no command" "$(grep -c -e '-execute' "$DATA/calls.tsv")" "0"
 PROJECT="$P/alpha"
+
+new_case
+deliver "$(stop)" CLAUDE_CODE_ENTRYPOINT=t3-code T3CODE_THREAD_ID="$T3_THREAD"
+expect_log "a chat in T3 Code: the alert says a click opens it" "banner via terminal-notifier, click: chat"
+expect_eq  "  and the banner carries the link" "$(arg_after terminal-notifier -execute)" "/usr/bin/open -b com.t3tools.t3code '$T3_LINK'"
+new_case
+deliver "$(stop)" CLAUDE_CODE_ENTRYPOINT=t3-code
+expect_eq "  without the thread's id the banner brings T3 Code forward" "$(arg_after terminal-notifier -activate)" "com.t3tools.t3code"
 
 new_case
 deliver "$(stop)" STUB_NOTIFIER_EXIT=3
@@ -777,6 +810,19 @@ expect_eq  "when the last chat leaves, the list goes" "$(state_of "$DATA/silent.
 expect_eq  "  and so does the banner" "$(removed)" "1"
 
 new_case; silence
+fire "$(failure_in "$SESSION")" CLAUDE_CODE_ENTRYPOINT=t3-code T3CODE_THREAD_ID="$T3_THREAD"
+fire "$(paused_in "$S2")" CLAUDE_PROJECT_DIR="$P/beta"
+expect_eq  "chats of two apps: T3 Code's is first, though VS Code's reports" "$(dry click)" "/usr/bin/open -b com.t3tools.t3code '$T3_LINK'"
+new_case; silence
+fire "$(failure_in "$SESSION")"
+fire "$(paused_in "$S2")" CLAUDE_PROJECT_DIR="$P/beta" CLAUDE_CODE_ENTRYPOINT=t3-code T3CODE_THREAD_ID="$T3_THREAD"
+expect_has "  and the other way round" "$(dry click)" "vscode://anthropic.claude-code/open?session=$SESSION"
+new_case; silence
+printf 'error\t%s\t%s\talpha\n' "$SESSION" "$P/alpha" >"$DATA/silent.summary"   # as version 0.3.3 wrote it
+fire "$(paused_in "$S2")" CLAUDE_PROJECT_DIR="$P/beta"
+expect_has "  a list from an older version still leads to VS Code" "$(dry click)" "vscode://anthropic.claude-code/open?session=$SESSION"
+
+new_case; silence
 deliver "$(failure_in "$SESSION")"
 expect_log "a delivered summary" "silent: error, summary of 1: shown via terminal-notifier, click: chat"
 expect_eq  "  makes no sound" "$(calls afplay)" "0"
@@ -919,6 +965,14 @@ expect_has "  alert style" "$out" "ok    banners stay on screen until dismissed"
 expect_has "  no stuck record of terminal-notifier" "$out" "ok    macOS keeps no stuck record of terminal-notifier"
 expect_has "  the test alert" "$out" "ok    alerted: done, banner via terminal-notifier"
 expect_has "  exit code 0" "$out" "exit=0"
+new_case
+out=$(doctor CLAUDE_CODE_ENTRYPOINT=t3-code T3CODE_THREAD_ID="$T3_THREAD"; echo "exit=$?")
+expect_has "in T3 Code: the thread is known" "$out" "ok    T3 Code named this chat's thread"
+expect_not "  and VS Code is not asked for" "$out" "VS Code"
+expect_has "  the test alert opens this chat" "$(arg_after terminal-notifier -message) $(arg_after terminal-notifier -execute)" "A click opens this chat in T3 Code. /usr/bin/open -b com.t3tools.t3code '$T3_LINK'"
+new_case
+out=$(doctor CLAUDE_CODE_ENTRYPOINT=t3-code; echo "exit=$?")
+expect_has "  without the thread's id: WARN" "$out" "WARN  T3 Code did not name this chat's thread"
 new_case
 out=$(doctor STUB_AUTH=denied; echo "exit=$?")
 expect_has "notifications turned off: FAIL" "$out" "FAIL  Notifications for terminal-notifier are turned off."

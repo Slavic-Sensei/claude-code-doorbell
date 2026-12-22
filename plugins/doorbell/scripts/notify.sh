@@ -31,6 +31,8 @@ SETTINGS_FILE="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
 PLUGIN_ID="doorbell@$(basename "$DATA_DIR" | sed 's/^doorbell-//')"
 VSCODE_BUNDLE="com.microsoft.VSCode"
 VSCODE_STATE="${DOORBELL_VSCODE_STATE:-$HOME/Library/Application Support/Code/User/globalStorage/storage.json}"
+T3_BUNDLE="com.t3tools.t3code"
+T3_ENVIRONMENT="${T3CODE_HOME:-$HOME/.t3}/userdata/environment-id"   # the id T3 Code gave this Mac
 
 DEDUPE_SECONDS=2   # one prompt raises PreToolUse and PermissionRequest in the same moment
 ECHO_SECONDS=10    # ...and, if still unanswered, a Notification about six seconds later
@@ -418,16 +420,45 @@ body=$(printf '%s' "$body" | tr '\n\t' '  ' \
        | sed -E 's/[*`#]+//g; s/ +/ /g; s/^[^[:alnum:]]+//' | cut -c1-140)
 [ -n "$body" ] || body="$T_OPEN"
 
-# What a click does on a banner about session $2 in project folder $1: sets click, the command
-# to run, and click_kind. Click-through is built for VS Code itself. Its forks report the same
-# entry point but keep their state elsewhere and answer to another bundle id, so there the
-# banner stays plain.
+# Where this chat lives, as far as a click can lead there: "vscode", the link to its thread in
+# T3 Code, "t3code" when that link cannot be built, or "-" for a place no click reaches. VS
+# Code's forks report the same entry point but keep their state elsewhere and answer to another
+# bundle id, so they count as such a place. T3 Code hands the thread's id to every Claude Code
+# process it starts, and its link also needs the id of the environment, which is this Mac.
+chat_place() {
+  local environment
+  case "$entrypoint" in
+    claude-vscode)
+      case "${VSCODE_CODE_CACHE_PATH:-/Application Support/Code/}" in
+        *"/Application Support/Code/"*) echo "vscode" ;;
+        *) echo "-" ;;
+      esac ;;
+    t3-code)
+      environment=$(head -n 1 "$T3_ENVIRONMENT" 2>/dev/null | tr -d '[:space:]')
+      if [ -n "$environment" ] && [ -n "${T3CODE_THREAD_ID:-}" ]; then
+        jq -rn --arg e "$environment" --arg t "$T3CODE_THREAD_ID" '"t3code://threads/\($e | @uri)/\($t | @uri)"'
+      else
+        echo "t3code"
+      fi ;;
+    *) echo "-" ;;
+  esac
+}
+place=$(chat_place)
+
+# What a click does on a banner about session $2 in project folder $1, which lives in $3 (see
+# chat_place): sets click, the command to run, click_kind, and click_app, the app to bring
+# forward when there is no command.
 click_for() {
   local target
-  click=""; click_kind="none"
-  [ "$entrypoint" = "claude-vscode" ] || return 0
-  case "${VSCODE_CODE_CACHE_PATH:-/Application Support/Code/}" in
-    *"/Application Support/Code/"*) ;;
+  click=""; click_kind="none"; click_app=""
+  case "$3" in
+    vscode) click_app="$VSCODE_BUNDLE" ;;
+    t3code) click_app="$T3_BUNDLE"; click_kind="app"; return 0 ;;
+    t3code://threads/*)
+      # One step is enough: T3 Code has one main window, and comes forward by itself.
+      click_app="$T3_BUNDLE"; click_kind="chat"
+      click="/usr/bin/open -b $T3_BUNDLE $(shell_quote "$3")"
+      return 0 ;;
     *) return 0 ;;
   esac
   click_kind="app"
@@ -444,20 +475,21 @@ click_for() {
     click_kind="chat"
   fi
 }
-click_for "$project_dir" "$session"
+click_for "$project_dir" "$session" "$place"
 
 # The silent-mode banner lists the chats whose last turn ended with an error or paused. Its list
-# is a file with one line per chat: kind, session id, project folder and the name to show, in
-# the order shown: errors first, then pauses, each in alphabetical order. A fixed order makes
-# an unchanged list read the same, so a chat that pauses again and again does not bring the
-# banner back each time. It comes back only when the list changes.
+# is a file with one line per chat: kind, session id, project folder, the name to show and the
+# place the chat lives in, because the chat a click opens is often not the one that reports.
+# The lines are in the order shown: errors first, then pauses, each in alphabetical order. A
+# fixed order makes an unchanged list read the same, so a chat that pauses again and again does
+# not bring the banner back each time. It comes back only when the list changes.
 summary_add() {
   local held=0 before after dir="$project_dir" label="$project${name:+ · $name}"
   case "$dir" in *$'\t'*|*$'\n'*) dir="" ;; esac   # such a folder would break its line; no click then
   lock "$SUMMARY_FILE.mutex" && held=1
   before=$(cat "$SUMMARY_FILE" 2>/dev/null)
   after=$({ awk -F'\t' -v s="$session" 'NF && $2 != s' <<<"$before"
-            printf '%s\t%s\t%s\t%s\n' "$kind" "$session" "$dir" "$label"; } | sort -t $'\t' -k1,1 -k4,4f)
+            printf '%s\t%s\t%s\t%s\t%s\n' "$kind" "$session" "$dir" "$label" "$place"; } | sort -t $'\t' -k1,1 -k4,4f)
   count=$(grep -c . <<<"$after")
   if [ "$after" = "$before" ]; then
     summary_state="unchanged"
@@ -472,14 +504,16 @@ summary_add() {
 # first chat in the list. A banner from AppleScript cannot be replaced, so without
 # terminal-notifier there is none; the list is kept for /doorbell:silent off to name.
 summary_show() {
-  local errors paused subtitle="" text
+  local errors paused subtitle="" text first first_place
   errors=$(grep -c "^error"$'\t' <<<"$1"); paused=$(grep -c "^paused"$'\t' <<<"$1")
   [ "$errors" -gt 0 ] && subtitle="$T_ERRORS: $errors"
   [ "$paused" -gt 0 ] && subtitle="${subtitle:+$subtitle · }$T_PAUSES: $paused"
   text=$(awk -F'\t' -v e="$W_ERROR" -v p="$W_PAUSED" \
            '{ printf "%s%s (%s)", (NR > 1 ? ", " : ""), $4, ($1 == "error" ? e : p) }' <<<"$1" \
          | sed -E 's/[*`#]+//g; s/ +/ /g' | cut -c1-140)
-  click_for "$(head -n 1 <<<"$1" | cut -f3)" "$(head -n 1 <<<"$1" | cut -f2)"
+  first=$(head -n 1 <<<"$1")
+  first_place=$(cut -f5 <<<"$first")   # empty in a line written before version 0.3.4: VS Code
+  click_for "$(cut -f3 <<<"$first")" "$(cut -f2 <<<"$first")" "${first_place:-vscode}"
   if [ -n "${DOORBELL_DRY_RUN:-}" ]; then
     printf '%s\n' "title=$T_SILENT" "subtitle=$subtitle" "body=$text" "sound=" "group=$SUMMARY_GROUP" \
       "click_kind=$click_kind" "click=$click" >"$DATA_DIR/dry-run.txt"
@@ -491,7 +525,7 @@ summary_show() {
   args=(-title "$T_SILENT" -subtitle "$subtitle" -message "$text" -group "$SUMMARY_GROUP")
   case "$click_kind" in
     chat|window) args+=(-execute "$click") ;;
-    app)         args+=(-activate "$VSCODE_BUNDLE") ;;
+    app)         args+=(-activate "$click_app") ;;
   esac
   if "$NOTIFIER" "${args[@]}" 2>/dev/null; then
     summary_state="shown via terminal-notifier, click: $click_kind"
@@ -520,7 +554,7 @@ if [ -n "$NOTIFIER" ]; then
   args=(-title "$title" -subtitle "$subtitle" -message "$body" -group "doorbell-$session")
   case "$click_kind" in
     chat|window) args+=(-execute "$click") ;;
-    app)         args+=(-activate "$VSCODE_BUNDLE") ;;
+    app)         args+=(-activate "$click_app") ;;
   esac
   if "$NOTIFIER" "${args[@]}" 2>/dev/null; then
     via="terminal-notifier"

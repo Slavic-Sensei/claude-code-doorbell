@@ -1,8 +1,8 @@
 {
   "name": "doorbell",
   "displayName": "Doorbell",
-  "version": "0.3.3",
-  "description": "Sound and a clickable macOS banner when a Claude Code session in VS Code needs you or has finished. The click lands in the right window and the right chat.",
+  "version": "0.3.4",
+  "description": "Sound and a clickable macOS banner when a Claude Code session in VS Code or T3 Code needs you or has finished. The click lands in the right window and the right chat.",
   "author": {
     "name": "Slavic-Sensei",
     "url": "https://github.com/Slavic-Sensei"
